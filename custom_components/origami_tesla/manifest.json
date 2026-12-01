@@ -1,0 +1,13 @@
+{
+  "domain": "origami_tesla",
+  "name": "Origami Tesla",
+  "codeowners": ["@RonnyAL"],
+  "config_flow": true,
+  "dependencies": ["file_upload", "frontend", "http", "lovelace", "repairs"],
+  "documentation": "https://github.com/RonnyAL/origami-tesla-card",
+  "integration_type": "service",
+  "iot_class": "calculated",
+  "issue_tracker": "https://github.com/RonnyAL/origami-tesla-card/issues",
+  "requirements": [],
+  "version": "0.2.0"
+}

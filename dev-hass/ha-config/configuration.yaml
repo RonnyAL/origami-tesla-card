@@ -1,0 +1,17 @@
+# Dev Home Assistant for the Origami Tesla card. See dev-hass/README.md.
+default_config:
+
+frontend:
+  themes: !include_dir_merge_named themes
+
+homeassistant:
+  packages: !include_dir_named packages     # packages/tesla_dummy.yaml = fake Model Y entities
+
+lovelace:
+  dashboards:
+    origami-tesla:                             # http://localhost:8125/origami-tesla
+      mode: yaml
+      title: Origami Tesla
+      icon: mdi:car-electric
+      show_in_sidebar: true
+      filename: dashboards/origami-tesla.yaml

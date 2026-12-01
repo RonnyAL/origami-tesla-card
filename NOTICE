@@ -1,0 +1,11 @@
+Origami Tesla – notice
+
+Origami Tesla is based on Tesla View by Koen Hendriks (https://github.com/koenhendriks/tesla-view).
+The upstream copyright and MIT license are preserved in LICENSE. The integration's car-silhouette icons are from Tesla View.
+
+The card loads user-supplied asset packs at runtime. Each pack stays with the user, outside the source repository and
+distribution archive. Tesla app assets belong to Tesla, Inc. Keep any packs you extract with tesla-view-extractor
+(https://github.com/koenhendriks/tesla-view-extractor) private.
+
+Tesla, Model 3, Model S, Model X, Model Y and Cybertruck are trademarks of Tesla, Inc. This independent community
+integration is not affiliated with, endorsed by or supported by Tesla, Inc.

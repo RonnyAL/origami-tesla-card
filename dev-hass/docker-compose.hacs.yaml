@@ -1,0 +1,14 @@
+# Second, clean Home Assistant for testing the HACS install path (nothing bind-mounted from the repo).
+#   docker compose -f docker-compose.hacs.yaml up -d
+#   docker compose -f docker-compose.hacs.yaml exec homeassistant-hacs bash -c "wget -O - https://get.hacs.xyz | bash -"
+#   → restart, onboard on http://localhost:8126 and set up HACS for future release testing.
+name: origami-tesla-hacs-dev
+services:
+  homeassistant-hacs:
+    image: "ghcr.io/home-assistant/home-assistant:stable"
+    volumes:
+      - ${ORIGAMI_TESLA_HACS_DEV_DIR:-../../origami-tesla-hacs-dev}:/config
+      - /etc/localtime:/etc/localtime:ro
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8126:8123"

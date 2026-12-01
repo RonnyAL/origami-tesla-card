@@ -1,0 +1,14 @@
+name: origami-tesla-dev
+services:
+  homeassistant:
+    image: "ghcr.io/home-assistant/home-assistant:stable"
+    volumes:
+      - ${ORIGAMI_TESLA_HA_DEV_DIR:-../../origami-tesla-ha-dev}:/config
+      - ./ha-config/configuration.yaml:/config/configuration.yaml:ro
+      - ./ha-config/packages:/config/packages:ro
+      - ./ha-config/dashboards:/config/dashboards:ro
+      - ../custom_components/origami_tesla:/config/custom_components/origami_tesla:ro
+      - /etc/localtime:/etc/localtime:ro
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8125:8123"

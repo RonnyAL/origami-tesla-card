@@ -1,0 +1,36 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: card/package-lock.json
+      - name: tag must match the version fields
+        run: |
+          set -e
+          TAG="${GITHUB_REF_NAME#v}"
+          V1=$(sed -n 's/^VERSION = "\(.*\)"/\1/p' custom_components/origami_tesla/const.py)
+          V2=$(python3 -c "import json;print(json.load(open('custom_components/origami_tesla/manifest.json'))['version'])")
+          V3=$(python3 -c "import json;print(json.load(open('card/package.json'))['version'])")
+          echo "tag=$TAG const.py=$V1 manifest=$V2 package.json=$V3"
+          test "$TAG" = "$V1" -a "$TAG" = "$V2" -a "$TAG" = "$V3"
+      - run: npm ci
+        working-directory: card
+      - name: zip the integration (contents at the zip root, as HACS expects)
+        run: python3 tools/release.py package origami_tesla.zip
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: origami_tesla.zip
+          generate_release_notes: true
