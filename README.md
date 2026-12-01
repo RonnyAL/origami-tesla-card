@@ -80,9 +80,9 @@ With `device_id` the card discovers supported Tesla Fleet entities by registry `
 (`vehicle_state_ft` → frunk, `vehicle_state_rt` → trunk, `charge_state_charge_port_door_open` → charge port,
 `vehicle_state_locked` → lock, `vehicle_state_df/pf/dr/pr` → doors, `…_window` → windows, `charge_state_conn_charge_cable`
 → cable, `charge_state_charging_state` → charging, `drive_state_speed` → speed, `drive_state_shift_state` → driving,
-`driver_temp` → climate, `flash_lights` → flash). Enable the Fleet speed or gear entities if you want to use them.
-Any channel can be pointed at any entity from
-any integration instead – in the visual editor (*Entities* section) or in YAML – useful for local BLE data:
+`driver_temp` → climate, `flash_lights` → flash). If a Fleet speed or gear entity is disabled or missing, the card looks
+for the corresponding Tesla Telemetry sensor on a device with the same VIN. You can point any channel at any
+entity in the visual editor (*Entities* section) or in YAML:
 
 ```yaml
 entities:
@@ -94,7 +94,7 @@ entities:
   speed: sensor.model_y_speed                # km/h by default. m/s and mph also supported
   driving: sensor.model_y_shift_state        # D/R or a binary driving signal when speed is unavailable
   climate: climate.model_y_driver_temperature
-  camera_preset: select.origami_tesla_camera  # or a separate input_select for this card
+  camera_preset: input_select.tesla_camera   # optional override of the integration's shared selector
   lock: lock.model_y_lock
   door_fl: binary_sensor.model_y_front_driver_door      # door_fr door_rl door_rr, window_fl … window_rr
   headlights: binary_sensor.ble_headlights   # no Fleet equivalent – optional
@@ -112,14 +112,17 @@ Default readers: `cover` open/opening → open, `lock` locked → locked, everyt
 optimistically for up to 60 s until the entity confirms; failures (e.g. missing vehicle command key) show a toast. The
 frunk can only be opened – the Tesla API has no close command, so its hotspot says so once open.
 
-Wheel spin uses the speed reading and reverses in reverse gear. A reading of zero stops the wheels. When speed is
+Wheel spin uses the speed reading and reverses in reverse gear. Map **Vehicle speed** when the reading comes from a
+separate telemetry device. A reading of zero stops the wheels. When speed is
 unavailable, drive, reverse or an on/off driving entity supplies a representative animation speed. Without a mapped
 DRL entity, the pack’s daytime running lights follow motion. Headlights follow their own entity.
 
 ### Climate and camera controls
 
-A climate entity in an active mode, or a mapped on/off signal, shows airflow. The integration adds an **Origami Tesla
-Camera** select entity. Map it as `entities.camera_preset` and use it in other dashboard cards or automations. Select
+A climate entity in an active mode, or a mapped on/off signal, shows airflow on packs with [baked cabin airflow](docs/airflow-pack.md).
+The climate camera fades the roof when the pack supplies cutaway materials. Existing packs continue to load and
+animate vehicle state. The card follows the integration’s
+**Origami Tesla Camera** selector (`select.origami_tesla_camera`) by default. Use it in other dashboard cards or automations. Select
 `climate` when opening your climate controls and `default` when closing them. `default` returns to the card’s
 configured camera while airflow continues to follow the climate entity.
 

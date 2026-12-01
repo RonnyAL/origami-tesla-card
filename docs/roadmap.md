@@ -17,8 +17,9 @@ packs. Derive scene behavior from the pack format and observed behavior, using i
 | HA editor and entities | The editor uses pack metadata for appearance choices and has a picker for each supported channel. Explicit mappings override optional Tesla Fleet discovery. State aliases and action overrides are configurable in YAML. The card uses HA theme variables for text, alerts and links and uses the pack's light/dark scene background. |
 
 The supplied packs both expose door, window, frunk, trunk and charge-port tracks and include the requested paint choices.
-Neither manifest exposes a roof cutaway variant. Current gaps also include a few inherited material and plate-name
-fallbacks and renderer resource lifecycle edge cases. The pack contract is defined upstream. [Format 1](https://github.com/koenhendriks/tesla-model-extractor/blob/main/docs/asset-pack-format.md)
+The local [airflow extension](airflow-pack.md) adds cabin airflow and a roof cutaway without requiring a new pack
+format. Current gaps include inherited material and plate-name fallbacks and renderer resource lifecycle edge cases.
+The pack contract is defined upstream. [Format 1](https://github.com/koenhendriks/tesla-model-extractor/blob/main/docs/asset-pack-format.md)
 
 ## Milestones
 

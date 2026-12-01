@@ -101,6 +101,7 @@ export class MaterialFactory {
       m = new THREE.MeshStandardMaterial({ color: 0x222222, roughness: 0.6, metalness: 0.5 });   // binary_unsupported / missing / unknown shader: neutral dark metal
     }
     m.name = desc.name || key;
+    m.userData.packMaterial = key;
     m.userData.renderPriority = desc.render_priority || 0;
     this.cache.set(key, m);
     return m;

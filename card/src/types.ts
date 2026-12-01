@@ -60,5 +60,6 @@ export interface VehicleState {
   charge_cable: boolean; charging: ChargingState; headlights: boolean; drl: boolean;
   speed: number;                   // signed metres per second
   climate: boolean;
+  climate_heating: boolean;
   camera_preset: string;
 }

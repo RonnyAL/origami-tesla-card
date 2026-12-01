@@ -103,6 +103,38 @@ def _is_symlink(info: zipfile.ZipInfo) -> bool:
     return ((info.external_attr >> 16) & 0o170000) == 0o120000
 
 
+def _airflow_atlas(airflow: Any) -> str:
+    if not isinstance(airflow, dict):
+        raise PackError("bad_manifest", "airflow is not an object")
+    atlas, columns, rows, duration, surfaces = (
+        airflow.get(key) for key in ("atlas", "columns", "rows", "duration_s", "surfaces")
+    )
+    if not (
+        isinstance(atlas, str) and atlas.lower().endswith(".png") and _safe_member(atlas)
+        and not any(char in atlas for char in ":?#%")
+        and type(columns) is int and 1 <= columns <= 64
+        and type(rows) is int and 1 <= rows <= 64
+        and type(duration) in (int, float) and 0 < duration <= 300
+        and isinstance(surfaces, list) and 1 <= len(surfaces) <= 32
+        and all(
+            isinstance(surface, dict) and isinstance(surface.get("node"), str) and surface["node"]
+            and all(type(surface.get(key)) in (int, float) and 0 < surface[key] <= 100 for key in ("width", "height"))
+            for surface in surfaces
+        )
+    ):
+        raise PackError("bad_manifest", "invalid airflow atlas or surfaces")
+    tint = airflow.get("heating_tint")
+    if tint is not None and not (
+        isinstance(tint, list) and len(tint) == 3
+        and all(type(value) in (int, float) and 0 <= value <= 1 for value in tint)
+    ):
+        raise PackError("bad_manifest", "invalid airflow heating tint")
+    roof = airflow.get("roof_materials", [])
+    if not isinstance(roof, list) or not all(isinstance(key, str) and key for key in roof):
+        raise PackError("bad_manifest", "invalid roof material references")
+    return atlas
+
+
 def _required_files(manifest: dict[str, Any]) -> list[str]:
     req: list[str] = []
     for model in manifest.get("models", {}).values():
@@ -110,6 +142,8 @@ def _required_files(manifest: dict[str, Any]) -> list[str]:
             req.append(model["glb"])
         if model.get("overrides"):
             req.append(model["overrides"])
+        if model.get("airflow") is not None:
+            req.append(_airflow_atlas(model["airflow"]))
         req += list((model.get("animations") or {}).values())
         for brake_set in (model.get("brakes") or {}).values():
             req += list(brake_set.values())

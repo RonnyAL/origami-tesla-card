@@ -224,6 +224,7 @@ export class OrigamiTeslaCard extends LitElement {
     this.camera.fov = env.fov || 40;
     this.camera.updateProjectionMatrix();
     this.cameraMotion.moveTo(env.presets[name], motion);
+    this.vehicle?.setRoofCutaway(env.presets[name].roof_cutaway === true, motion);
     this.applyLighting();
     this.wake(100);
   }
@@ -442,7 +443,10 @@ export class OrigamiTeslaCard extends LitElement {
       ?? (s.charging !== 'unknown' && s.charging !== 'disconnected');
     s.speed = readDriveSpeed(ent('speed'), ent('driving'), cfg);
     s.drl = this.entities.drl ? !!s.drl : !!s.speed;
-    const camera = ent('camera_preset');
+    const climate = ent('climate');
+    const hvacAction = climate?.attributes.hvac_action;
+    s.climate_heating = !!s.climate && (hvacAction ? hvacAction === 'heating' : availableState(climate) === 'heat');
+    const camera = H[this.entities.camera_preset ?? 'select.origami_tesla_camera'];
     if (availableState(camera)) s.camera_preset = camera.state.trim();
     return s;
   }
@@ -479,7 +483,7 @@ export class OrigamiTeslaCard extends LitElement {
     if (changed('speed') || changed('headlights') || changed('drl')) {
       v.setLights({ drl: !!s.drl, headlights: !!s.headlights, reverse: (s.speed || 0) < 0 });
     }
-    if (changed('climate')) v.setClimate(!!s.climate);
+    if (changed('climate') || changed('climate_heating')) v.setClimate(!!s.climate, !!s.climate_heating);
     this.syncPreset(s.camera_preset, animate);
     this.wake(120);
   }

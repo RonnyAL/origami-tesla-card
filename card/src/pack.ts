@@ -17,6 +17,15 @@ export interface PackIndex {
 export interface LightGroup { on: string[]; off?: string[] }
 export interface Marker { name: string; node: string; parent: string | null; position: number[]; kind: 'marker' | 'locator' | string }
 export interface Variant { show: string[]; hide: string[] }
+export interface AirflowDef {
+  atlas: string;
+  columns: number;
+  rows: number;
+  duration_s: number;
+  surfaces: { node: string; width: number; height: number }[];
+  heating_tint?: [number, number, number];
+  roof_materials?: string[];
+}
 export interface ModelDef {
   name: string; codename?: string; aliases?: string[]; kind: 'glb' | 'obj'; dir: string; glb: string | null; overrides: string; root?: string;
   animations: Record<string, string>; closures: Record<string, string[]>; bindings: Record<string, string>;
@@ -25,13 +34,14 @@ export interface ModelDef {
   pivots: { wheels: string[]; brakes: string[]; charge_port?: string | null; front?: string | null; rear?: string | null };
   markers: Marker[]; brakes: Record<string, { front?: string; rear?: string }>; brakes_default?: string | null;
   wheel_family?: string | null; default_wheel?: string | null; warnings?: string[];
+  airflow?: AirflowDef;
 }
 export interface WheelDef {
   internal: string; family?: string; dir: string; scene?: string; kind: 'glb' | 'obj' | 'unsupported';
   glb?: string | null; root?: string; overrides?: string | null; root_matrix?: number[] | null; reason?: string;
 }
 export interface CableDef { overrides: string; flow_node: string | null; root?: string }
-export interface EnvPreset { sky_rot_deg: number[]; env_energy: number; amb_energy: number; camera: { pivot_deg: number[]; offset: number[]; target?: number[] } }
+export interface EnvPreset { sky_rot_deg: number[]; env_energy: number; amb_energy: number; camera: { pivot_deg: number[]; offset: number[]; target?: number[] }; roof_cutaway?: boolean }
 export interface PackEnvironment {
   panorama: string | null; renderer: string; presets: Record<string, EnvPreset>; fallback: string;
   fallback_energy?: { env_energy: number; amb_energy: number }; fov: number; bg: { dark: string; light: string };

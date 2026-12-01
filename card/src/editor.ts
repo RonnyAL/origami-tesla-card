@@ -50,9 +50,9 @@ const HELPERS: Record<string, string> = {
   headlights: 'no Tesla Fleet equivalent – e.g. a BLE binary sensor',
   drl: 'no Tesla Fleet equivalent',
   driving: 'Drive, reverse or on. Used for wheel motion when speed is unavailable.',
-  speed: 'Speed sensor with its unit of measurement. A reading of zero stops the wheels.',
-  climate: 'Climate mode or an on/off entity. Drives the cabin airflow.',
-  camera_preset: 'Choose the Origami Tesla Camera selector or an input select. Use default to return to this card’s configured camera.',
+  speed: 'Uses Fleet speed or matching Tesla Telemetry speed when available. Choose an entity here to override it.',
+  climate: 'Climate mode or an on/off entity. Drives cabin airflow on supported packs.',
+  camera_preset: 'Uses the Origami Tesla Camera selector by default. Choose another entity here for individual control of this card.',
 };
 
 /** Visual editor: device + look (from the asset pack) + one entity picker per channel. `states:` / `actions:` stay YAML. */

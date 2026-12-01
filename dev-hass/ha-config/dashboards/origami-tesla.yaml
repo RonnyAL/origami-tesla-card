@@ -31,7 +31,6 @@ views:
               driving: input_select.tesla_gear
               speed: input_number.tesla_speed
               climate: input_boolean.tesla_climate
-              camera_preset: select.origami_tesla_camera
               headlights: binary_sensor.model_y_headlights
               drl: binary_sensor.model_y_daytime_running_lights
               flash_lights: button.model_y_flash_lights

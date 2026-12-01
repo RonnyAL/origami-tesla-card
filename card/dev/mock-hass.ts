@@ -86,7 +86,7 @@ const look: any = {};
 for (const k of ['model', 'paint', 'wheels', 'trim', 'plate', 'camera', 'seats', 'cable']) if (params.get(k)) look[k] = params.get(k);
 const configs: any[] = [
   { type: 'custom:origami-tesla-card', device_id: DEVICE,
-    entities: { headlights: 'binary_sensor.ble_headlights', camera_preset: 'select.origami_tesla_camera' }, ...look },
+    entities: { headlights: 'binary_sensor.ble_headlights' }, ...look },
 ];
 if (params.get('second')) configs.push({ ...configs[0], model: params.get('second'), camera: 'top_down', aspect_ratio: '4:3' });
 fetch((window as any).ORIGAMI_TESLA_ASSET_BASE + 'index.json', { cache: 'no-store' }).then(r => { if (!r.ok) throw 0; }).catch(() => { document.getElementById('hint')!.style.display = 'block'; });

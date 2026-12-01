@@ -135,6 +135,13 @@ export class Vehicle {
   private wheelSpin = 0;
   private spinTarget = 0;
   private airflow?: CabinAirflow;
+  private airflowPending?: Promise<void>;
+  private climateActive = false;
+  private climateHeating = false;
+  private vents: { parent: THREE.Object3D; matrix?: number[]; width: number; height: number }[] = [];
+  private roof: { material: THREE.Material; opacity: number; transparent: boolean; depthWrite: boolean; visible: boolean }[] = [];
+  private roofOpacity = 1;
+  private roofFade?: { from: number; to: number; elapsed: number };
   private disposed = false;
   private flash?: { until: number; timer: any };
   cable?: { group: THREE.Group; flow: FlowMaterial; state: ChargingState };
@@ -165,6 +172,7 @@ export class Vehicle {
     if (opts.rhd) variant('rhd');
     if (!variant(opts.plate === 'us' ? 'plate_us' : 'plate_eu')) { v.setVisible(['Plate_EU'], opts.plate !== 'us'); v.setVisible(['Plate_US'], opts.plate === 'us'); }
     if (opts.seats7) variant('seats_7');
+    v.prepareClimate(ov);
     v.buildMarkers();
     const parts = await Promise.allSettled([v.loadWheels(opts.wheels), v.loadBrakes(!!opts.performance), v.loadAnimations()]);
     const failure = parts.find(part => part.status === 'rejected');
@@ -249,25 +257,75 @@ export class Vehicle {
   }
 
   setDrive(speed: number, animate: boolean) {
-    // Use a representative wheel radius and cap visual spin to limit aliasing at road speed.
-    this.spinTarget = THREE.MathUtils.clamp(speed / 0.34, -15, 15);
+    const speedLimit = 60 * 0.44704; // 60 mph in m/s
+    this.spinTarget = THREE.MathUtils.clamp(speed / speedLimit, -1, 1) * THREE.MathUtils.degToRad(1000);
     if (!animate) this.wheelSpin = this.spinTarget;
   }
 
-  setClimate(active: boolean) {
-    if (active && !this.airflow) {
-      const wheels = (this.def.pivots.wheels || []).slice(0, 4).map(name => this.nodes[name]);
-      if (wheels.length !== 4 || !wheels.every(Boolean)) return;
-      const [frontLeft, frontRight, rearLeft, rearRight] = wheels.map(wheel =>
-        this.root.worldToLocal(wheel.getWorldPosition(new THREE.Vector3())));
-      const track = frontRight.clone().sub(frontLeft);
-      const front = frontLeft.lerp(frontRight, 0.5);
-      const rear = rearLeft.lerp(rearRight, 0.5);
-      if (track.lengthSq() === 0 || front.distanceToSquared(rear) === 0) return;
-      this.airflow = new CabinAirflow(front, rear, track);
-      this.root.add(this.airflow.object);
+  private prepareClimate(ov: SceneOverrides) {
+    const airflow = this.def.airflow;
+    if (!airflow) return;
+    for (const surface of airflow.surfaces) {
+      const node = ov.nodes[surface.node];
+      if (!node) continue;
+      const parent = !node.parent || node.parent === '.' ? this.glbRoot : this.nodes[node.parent.split('/').pop()!];
+      if (parent) this.vents.push({ parent, matrix: node.matrix, width: surface.width, height: surface.height });
     }
-    if (this.airflow) this.airflow.object.visible = active;
+    if (!airflow.roof_materials?.length) return;
+    const keys = new Set(airflow.roof_materials);
+    const roof = new Set<THREE.Material>();
+    this.root.traverse(object => {
+      const mesh = object as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
+        if (keys.has(material.userData.packMaterial)) roof.add(material);
+      }
+    });
+    this.roof = Array.from(roof, material => ({
+      material, opacity: material.opacity, transparent: material.transparent,
+      depthWrite: material.depthWrite, visible: material.visible,
+    }));
+  }
+
+  setClimate(active: boolean, heating = false) {
+    this.climateActive = active;
+    this.climateHeating = heating;
+    if (this.airflow) {
+      this.airflow.visible = active;
+      this.airflow.setHeating(heating);
+    }
+    const def = this.def.airflow;
+    if (!active || !def || !this.vents.length || this.airflow || this.airflowPending) return;
+    this.airflowPending = CabinAirflow.load(def, this.base).then(effect => {
+      if (this.disposed) { effect.dispose(); return; }
+      for (const { parent, matrix, width, height } of this.vents) effect.addSurface(parent, matrix, width, height);
+      effect.visible = this.climateActive;
+      effect.setHeating(this.climateHeating);
+      this.airflow = effect;
+      this.opts.onVisualChange?.();
+    }).catch(error => console.warn('origami-tesla-card: could not load cabin airflow', error))
+      .finally(() => { this.airflowPending = undefined; });
+  }
+
+  setRoofCutaway(active: boolean, animate: boolean) {
+    if (!this.roof.length) return;
+    const to = active ? 0 : 1;
+    if (animate && this.roofOpacity !== to) this.roofFade = { from: this.roofOpacity, to, elapsed: 0 };
+    else { this.roofFade = undefined; this.applyRoofOpacity(to); }
+  }
+
+  private applyRoofOpacity(factor: number) {
+    this.roofOpacity = factor;
+    for (const { material, opacity, transparent, depthWrite, visible } of this.roof) {
+      material.opacity = opacity * factor;
+      const blended = transparent || factor < 1;
+      if (material.transparent !== blended) {
+        material.transparent = blended;
+        material.needsUpdate = true;
+      }
+      material.depthWrite = depthWrite && factor === 1;
+      material.visible = visible && factor > 0;
+    }
   }
 
   private async loadAnimations() {
@@ -390,7 +448,15 @@ export class Vehicle {
       for (const { group, axis } of this.wheelSpinners) group.rotateOnAxis(axis, this.wheelSpin * dt);
       busy = this.wheelSpin !== 0;
     }
-    if (this.airflow?.object.visible) { this.airflow.update(dt); busy = true; }
+    if (this.airflow && this.climateActive) { this.airflow.update(dt); busy = true; }
+    if (this.roofFade) {
+      const fade = this.roofFade;
+      fade.elapsed += dt;
+      const progress = THREE.MathUtils.smoothstep(fade.elapsed, 0, 0.75);
+      this.applyRoofOpacity(THREE.MathUtils.lerp(fade.from, fade.to, progress));
+      if (progress === 1) this.roofFade = undefined;
+      else busy = true;
+    }
     for (const p of Object.values(this.players)) {
       if (p.dir === 0) continue;
       p.t = THREE.MathUtils.clamp(p.t + dt * p.dir, 0, p.json.length); this.applyAnim(p.json, p.t);

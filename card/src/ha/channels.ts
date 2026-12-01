@@ -34,6 +34,29 @@ const DISCOVERY: { key: string; domain: string; channel: ChannelId; rhdChannel?:
 ];
 
 interface RegistryEntry { entity_id: string; device_id?: string | null; translation_key?: string | null; platform?: string; disabled_by?: string | null }
+interface RegistryDevice { id: string; identifiers?: [string, string][] }
+
+/** Use Tesla Telemetry motion only when its vehicle identifier matches the selected Fleet device. */
+async function discoverTelemetryMotion(
+  hass: HomeAssistant, config: CardConfig, reg: RegistryEntry[], entities: Partial<Record<ChannelId, string>>,
+) {
+  const channels = [['speed', 'vehicle_speed'], ['driving', 'gear']] as const;
+  const missing = channels.filter(([channel]) => !entities[channel] && !config.entities?.[channel]);
+  const telemetry = reg.filter(e => e.platform === 'tesla_telemetry' && !e.disabled_by
+    && e.entity_id.startsWith('sensor.') && missing.some(([, key]) => key === e.translation_key));
+  if (!telemetry.length) return;
+
+  const devices = await hass.callWS<RegistryDevice[]>({ type: 'config/device_registry/list' });
+  const fleet = devices.find(d => d.id === config.device_id);
+  const vin = fleet?.identifiers?.find(([domain, id]) => domain === 'tesla_fleet' && /^[A-HJ-NPR-Z0-9]{17}$/i.test(id))?.[1];
+  if (!vin) return;
+  const matching = new Set(devices.filter(d => d.identifiers?.some(([domain, id]) =>
+    domain === 'tesla_telemetry' && id.toUpperCase() === vin.toUpperCase())).map(d => d.id));
+  for (const [channel, key] of missing) {
+    const candidates = telemetry.filter(e => e.device_id && matching.has(e.device_id) && e.translation_key === key);
+    if (candidates.length === 1) entities[channel] = candidates[0].entity_id;
+  }
+}
 
 /** Resolve the entity for every channel: explicit `entities:` first, then the device's entity registry. */
 export async function resolveEntities(hass: HomeAssistant, config: CardConfig) {
@@ -48,6 +71,7 @@ export async function resolveEntities(hass: HomeAssistant, config: CardConfig) {
         const d = DISCOVERY.find(x => x.key === e.translation_key && x.domain === domain);
         if (d) entities[config.rhd && d.rhdChannel ? d.rhdChannel : d.channel] = e.entity_id;
       }
+      await discoverTelemetryMotion(hass, config, reg, entities);
     } catch (err) {
       registryUnavailable = true;
       console.warn('origami-tesla-card: entity registry lookup failed', err);
