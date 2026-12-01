@@ -28,6 +28,10 @@ views:
               window_rr: binary_sensor.model_y_rear_passenger_window
               charge_cable: binary_sensor.model_y_charge_cable
               charging: sensor.model_y_charging
+              driving: input_select.tesla_gear
+              speed: input_number.tesla_speed
+              climate: input_boolean.tesla_climate
+              camera_preset: select.origami_tesla_camera
               headlights: binary_sensor.model_y_headlights
               drl: binary_sensor.model_y_daytime_running_lights
               flash_lights: button.model_y_flash_lights
@@ -43,6 +47,10 @@ views:
               - input_boolean.tesla_locked
               - input_boolean.tesla_charge_cable
               - input_select.tesla_charging_state
+              - input_select.tesla_gear
+              - input_number.tesla_speed
+              - input_boolean.tesla_climate
+              - select.origami_tesla_camera
               - input_boolean.tesla_headlights
               - input_boolean.tesla_drl
               - input_number.tesla_latency

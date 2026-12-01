@@ -8,6 +8,7 @@ import type { ActionConfig, CardConfig, ChannelId, ChargingState, HassEntity, Ho
 export const CHANNELS: ChannelId[] = [
   'frunk', 'trunk', 'charge_port', 'lock', 'door_fl', 'door_fr', 'door_rl', 'door_rr',
   'window_fl', 'window_fr', 'window_rl', 'window_rr', 'charge_cable', 'charging', 'headlights', 'drl', 'flash_lights',
+  'driving', 'speed', 'climate', 'camera_preset',
 ];
 
 /** Tesla Fleet entity-registry translation_key (+ domain) → channel. Driver side = left for LHD cars. */
@@ -26,14 +27,18 @@ const DISCOVERY: { key: string; domain: string; channel: ChannelId; rhdChannel?:
   { key: 'vehicle_state_rp_window', domain: 'binary_sensor', channel: 'window_rr', rhdChannel: 'window_rl' },
   { key: 'charge_state_conn_charge_cable', domain: 'binary_sensor', channel: 'charge_cable' },
   { key: 'charge_state_charging_state', domain: 'sensor', channel: 'charging' },
+  { key: 'drive_state_shift_state', domain: 'sensor', channel: 'driving' },
+  { key: 'drive_state_speed', domain: 'sensor', channel: 'speed' },
+  { key: 'driver_temp', domain: 'climate', channel: 'climate' },
   { key: 'flash_lights', domain: 'button', channel: 'flash_lights' },
 ];
 
 interface RegistryEntry { entity_id: string; device_id?: string | null; translation_key?: string | null; platform?: string; disabled_by?: string | null }
 
 /** Resolve the entity for every channel: explicit `entities:` first, then the device's entity registry. */
-export async function resolveEntities(hass: HomeAssistant, config: CardConfig): Promise<Partial<Record<ChannelId, string>>> {
-  const map: Partial<Record<ChannelId, string>> = {};
+export async function resolveEntities(hass: HomeAssistant, config: CardConfig) {
+  const entities: Partial<Record<ChannelId, string>> = {};
+  let registryUnavailable = false;
   if (config.device_id) {
     try {
       const reg = await hass.callWS<RegistryEntry[]>({ type: 'config/entity_registry/list' });
@@ -41,39 +46,68 @@ export async function resolveEntities(hass: HomeAssistant, config: CardConfig): 
         if (e.device_id !== config.device_id || e.disabled_by) continue;
         const domain = e.entity_id.split('.')[0];
         const d = DISCOVERY.find(x => x.key === e.translation_key && x.domain === domain);
-        if (d) map[(config as any).rhd && d.rhdChannel ? d.rhdChannel : d.channel] = e.entity_id;
+        if (d) entities[config.rhd && d.rhdChannel ? d.rhdChannel : d.channel] = e.entity_id;
       }
-    } catch (err) { console.warn('origami-tesla-card: entity registry lookup failed', err); }
+    } catch (err) {
+      registryUnavailable = true;
+      console.warn('origami-tesla-card: entity registry lookup failed', err);
+    }
   }
-  for (const [ch, id] of Object.entries(config.entities || {})) if (id) map[ch as ChannelId] = id;
-  return map;
+  for (const [ch, id] of Object.entries(config.entities || {})) if (id) entities[ch as ChannelId] = id;
+  return { entities, registryUnavailable };
 }
 
-const has = (list: string[] | undefined, s: string) => !!list?.map(x => String(x).toLowerCase()).includes(s.toLowerCase());
+const has = (list: string[] | undefined, s: string) => !!list?.some(x => String(x).toLowerCase() === s);
+
+export function availableState(entity?: HassEntity): string | undefined {
+  const state = entity?.state.trim().toLowerCase();
+  return state && state !== 'unknown' && state !== 'unavailable' ? state : undefined;
+}
 
 /** boolean reading of an entity, by domain (cover: open/opening; lock: locked; else: on) or via `states.<channel>.on` */
 export function readBool(entity: HassEntity | undefined, channel: ChannelId, config: CardConfig): boolean | undefined {
-  if (!entity || entity.state === 'unavailable' || entity.state === 'unknown') return undefined;
+  const s = availableState(entity);
+  if (!s) return undefined;
   const custom = config.states?.[channel];
-  if (custom?.on) return has(custom.on, entity.state);
-  const domain = entity.entity_id.split('.')[0], s = entity.state.toLowerCase();
+  if (custom?.on) return has(custom.on, s);
+  const domain = entity.entity_id.split('.')[0];
   if (domain === 'cover') return s === 'open' || s === 'opening';
   if (domain === 'lock') return s === 'locked' || s === 'locking';
-  return s === 'on' || s === 'true' || s === '1' || s === 'open' || s === 'unlocked' && false;
+  if (domain === 'climate' && channel === 'climate') return s !== 'off';
+  return s === 'on' || s === 'true' || s === '1' || s === 'open';
+}
+
+const SPEED_UNITS: Record<string, number> = { 'm/s': 1, 'mph': 0.44704, 'mi/h': 0.44704, 'km/h': 1 / 3.6, 'kn': 1852 / 3600 };
+
+/** Prefer measured motion, using gear for direction and as a fallback when speed is unavailable. */
+export function readDriveSpeed(speed: HassEntity | undefined, gear: HassEntity | undefined, config: CardConfig): number {
+  const mode = availableState(gear);
+  const custom = config.states?.driving;
+  const reverse = !!mode && has(custom?.reverse ?? ['r', 'reverse', 'reversing'], mode);
+  const forward = !!mode && has(custom?.on ?? ['d', 'drive', 'driving', 'moving', 'on', 'true', '1'], mode);
+  const measured = availableState(speed);
+  const value = measured === undefined ? NaN : Number(measured);
+  if (Number.isFinite(value)) {
+    const unit = String(speed.attributes.unit_of_measurement || 'km/h').toLowerCase();
+    const metresPerSecond = value * (SPEED_UNITS[unit] ?? SPEED_UNITS['km/h']);
+    if (Math.abs(metresPerSecond) < 0.05) return 0;
+    return reverse ? -Math.abs(metresPerSecond) : metresPerSecond;
+  }
+  return reverse ? -2 : forward ? 2 : 0;
 }
 
 export function readCharging(entity: HassEntity | undefined, config: CardConfig): ChargingState {
-  if (!entity) return 'unknown';
-  const s = entity.state.toLowerCase();
+  const s = availableState(entity);
+  if (!s) return 'unknown';
   const custom = config.states?.charging;
   const table: Record<string, string[]> = {
     charging: custom?.charging || ['charging', 'starting'],
     complete: custom?.complete || ['complete'],
     stopped: custom?.stopped || ['stopped', 'no_power', 'nopower'],
-    disconnected: custom?.disconnected || ['disconnected', 'unavailable', 'unknown', 'off'],
+    disconnected: custom?.disconnected || ['disconnected', 'off'],
   };
   for (const [k, v] of Object.entries(table)) if (has(v, s)) return k as ChargingState;
-  if (entity.entity_id.startsWith('binary_sensor.') || entity.entity_id.startsWith('switch.')) return s === 'on' ? 'charging' : 'stopped';
+  if (readBool(entity, 'charging', config)) return 'charging';
   return 'unknown';
 }
 

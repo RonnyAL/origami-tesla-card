@@ -19,16 +19,22 @@ const CHANNEL_DOMAINS: Record<ChannelId, string[]> = {
   headlights: ['binary_sensor', 'input_boolean', 'switch', 'light', 'sensor'],
   drl: ['binary_sensor', 'input_boolean', 'switch', 'light', 'sensor'],
   flash_lights: ['button', 'input_button', 'script', 'switch', 'light'],
+  driving: ['sensor', 'binary_sensor', 'input_select', 'input_boolean', 'switch'],
+  speed: ['sensor', 'number', 'input_number'],
+  climate: ['climate', 'binary_sensor', 'sensor', 'input_boolean', 'switch'],
+  camera_preset: ['select', 'input_select', 'sensor'],
 };
 
 const LABELS: Record<string, string> = {
   device_id: 'Tesla Fleet device', model: 'Model', trim: 'Trim', paint: 'Paint', wheels: 'Wheels', plate: 'Plate', seats: 'Seats', cable: 'Charge cable',
-  theme: 'Theme', camera: 'Camera', aspect_ratio: 'Aspect ratio', rhd: 'Right-hand drive', hotspots: 'Show hotspots',
+  theme: 'Theme', camera: 'Default camera', aspect_ratio: 'Aspect ratio', rhd: 'Right-hand drive', hotspots: 'Show hotspots',
+  interactive: 'Enable orbit and vehicle controls', transparent: 'Transparent background',
   frunk: 'Frunk', trunk: 'Trunk', charge_port: 'Charge port door', lock: 'Lock',
   door_fl: 'Front left door', door_fr: 'Front right door', door_rl: 'Rear left door', door_rr: 'Rear right door',
   window_fl: 'Front left window', window_fr: 'Front right window', window_rl: 'Rear left window', window_rr: 'Rear right window',
   charge_cable: 'Charge cable connected', charging: 'Charging state', headlights: 'Headlights', drl: 'Daytime running lights',
   flash_lights: 'Flash lights',
+  driving: 'Gear or driving state', speed: 'Vehicle speed', climate: 'Climate state', camera_preset: 'Camera selector',
 };
 
 const HELPERS: Record<string, string> = {
@@ -43,6 +49,10 @@ const HELPERS: Record<string, string> = {
   flash_lights: 'button/script pressed by the lights hotspot',
   headlights: 'no Tesla Fleet equivalent – e.g. a BLE binary sensor',
   drl: 'no Tesla Fleet equivalent',
+  driving: 'Drive, reverse or on. Used for wheel motion when speed is unavailable.',
+  speed: 'Speed sensor with its unit of measurement. A reading of zero stops the wheels.',
+  climate: 'Climate mode or an on/off entity. Drives the cabin airflow.',
+  camera_preset: 'Choose the Origami Tesla Camera selector or an input select. Use default to return to this card’s configured camera.',
 };
 
 /** Visual editor: device + look (from the asset pack) + one entity picker per channel. `states:` / `actions:` stay YAML. */
@@ -86,11 +96,14 @@ export class OrigamiTeslaCardEditor extends LitElement {
       if (entry.variants.includes('plate_eu') && entry.variants.includes('plate_us')) look.push({ name: 'plate', selector: plain(['eu', 'us']) });
       if (entry.variants.includes('seats_7')) look.push({ name: 'seats', selector: sel([{ value: '5', label: '5' }, { value: '7', label: '7' }]) });
       if (m && Object.keys(m.cables || {}).length > 1) look.push({ name: 'cable', selector: plain(['auto', ...Object.keys(m.cables)]) });
-      look.push({ name: 'theme', selector: plain(['auto', 'dark', 'light']) });
-      look.push({ name: 'camera', selector: plain([...Object.keys(m?.environment?.presets || { parked: 1, top_down: 1 }), 'free']) });
+      if (this.config.transparent === false) look.push({ name: 'theme', selector: plain(['auto', 'dark', 'light']) });
+      const cameras = Object.keys(m?.environment?.presets || { parked: 1, top_down: 1 });
+      if (this.config.interactive || this.config.camera === 'free') cameras.push('free');
+      look.push({ name: 'camera', selector: plain(cameras) });
       look.push({ name: 'aspect_ratio', selector: { text: {} } });
     }
-    const flags: any[] = [{ name: 'hotspots', selector: { boolean: {} } }];
+    const flags = [{ name: 'transparent', selector: { boolean: {} } }, { name: 'interactive', selector: { boolean: {} } }];
+    if (this.config.interactive) flags.push({ name: 'hotspots', selector: { boolean: {} } });
     if (pick?.entry.variants.includes('rhd')) flags.unshift({ name: 'rhd', selector: { boolean: {} } });
     return [
       { name: 'device_id', selector: { device: { filter: { integration: 'tesla_fleet' } } } },
@@ -103,6 +116,7 @@ export class OrigamiTeslaCardEditor extends LitElement {
           { type: 'grid', name: '', schema: group(['door_fl', 'door_fr', 'door_rl', 'door_rr']) },
           { type: 'grid', name: '', schema: group(['window_fl', 'window_fr', 'window_rl', 'window_rr']) },
           ...group(['charge_cable', 'charging', 'headlights', 'drl', 'flash_lights']),
+          { type: 'grid', name: '', schema: group(['driving', 'speed', 'climate', 'camera_preset']) },
         ] },
     ];
   }
@@ -129,7 +143,10 @@ export class OrigamiTeslaCardEditor extends LitElement {
     if (!this.hass) return html``;
     const pick = this.modelPick();
     const noPack = this.index !== undefined && !pick;
-    const defaults: any = { trim: 'premium', plate: 'eu', seats: '5', cable: 'auto', theme: 'auto', camera: 'parked', aspect_ratio: '16:9', hotspots: true };
+    const defaults = {
+      trim: 'premium', plate: 'eu', seats: '5', cable: 'auto', theme: 'auto', camera: 'parked',
+      aspect_ratio: '16:9', transparent: true, interactive: false, hotspots: true, model: undefined, wheels: undefined,
+    };
     if (pick) { defaults.model = pick.id; defaults.wheels = pick.entry.default_wheel; }
     const data = { ...defaults, ...this.config, seats: String((this.config as any).seats ?? 5), entities: { ...(this.config.entities || {}) } };
     return html`

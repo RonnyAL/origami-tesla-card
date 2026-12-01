@@ -17,10 +17,21 @@ const ENT: Record<string, { state: string; key: string; attributes?: any }> = {
   'binary_sensor.model_y_rear_passenger_window': { state: 'off', key: 'vehicle_state_rp_window' },
   'binary_sensor.model_y_charge_cable': { state: 'off', key: 'charge_state_conn_charge_cable' },
   'sensor.model_y_charging':          { state: 'disconnected', key: 'charge_state_charging_state' },
+  'sensor.model_y_shift_state':       { state: 'p', key: 'drive_state_shift_state' },
+  'sensor.model_y_speed':             { state: '0', key: 'drive_state_speed', attributes: { unit_of_measurement: 'km/h' } },
+  'climate.model_y_climate':          { state: 'off', key: 'driver_temp' },
+  'select.origami_tesla_camera':      { state: 'default', key: '' },
   'button.model_y_flash_lights':      { state: 'unknown', key: 'flash_lights' },
   'binary_sensor.ble_headlights':     { state: 'off', key: '' },      // not on the device – mapped via entities:
 };
-const CYCLES: Record<string, string[]> = { cover: ['closed', 'open'], lock: ['locked', 'unlocked'], binary_sensor: ['off', 'on'], sensor: ['disconnected', 'charging', 'complete', 'stopped'] };
+const CYCLES: Record<string, string[]> = {
+  cover: ['closed', 'open'], lock: ['locked', 'unlocked'], binary_sensor: ['off', 'on'],
+  'sensor.model_y_charging': ['disconnected', 'charging', 'complete', 'stopped'],
+  'sensor.model_y_shift_state': ['p', 'd', 'r'],
+  'sensor.model_y_speed': ['0', '15', '60', 'unavailable'],
+  'climate.model_y_climate': ['off', 'heat_cool'],
+  'select.origami_tesla_camera': ['default', 'climate', 'drive', 'charging', 'top_down'],
+};
 
 const states: Record<string, any> = {};
 const now = () => new Date().toISOString();
@@ -63,7 +74,7 @@ function renderToggles() {
   for (const id of Object.keys(ENT)) {
     const b = document.createElement('button'); const st = states[id].state;
     b.textContent = `${id}  →  ${st}`; b.classList.toggle('on', ['open', 'on', 'unlocked', 'charging', 'complete', 'stopped'].includes(st));
-    b.onclick = () => { const cyc = CYCLES[id.split('.')[0]] || ['off', 'on']; setState(id, cyc[(cyc.indexOf(st) + 1) % cyc.length]); };
+    b.onclick = () => { const cyc = CYCLES[id] || CYCLES[id.split('.')[0]] || ['off', 'on']; setState(id, cyc[(cyc.indexOf(st) + 1) % cyc.length]); };
     t.appendChild(b);
   }
   const theme = document.createElement('button'); theme.textContent = `theme: ${hass.themes.darkMode ? 'dark' : 'light'}`;
@@ -74,9 +85,10 @@ const params = new URLSearchParams(location.search);
 const look: any = {};
 for (const k of ['model', 'paint', 'wheels', 'trim', 'plate', 'camera', 'seats', 'cable']) if (params.get(k)) look[k] = params.get(k);
 const configs: any[] = [
-  { type: 'custom:origami-tesla-card', device_id: DEVICE, entities: { headlights: 'binary_sensor.ble_headlights' }, ...look },
+  { type: 'custom:origami-tesla-card', device_id: DEVICE,
+    entities: { headlights: 'binary_sensor.ble_headlights', camera_preset: 'select.origami_tesla_camera' }, ...look },
 ];
-if (params.get('second')) configs.push({ type: 'custom:origami-tesla-card', device_id: DEVICE, model: params.get('second'), camera: 'top_down', aspect_ratio: '4:3' });
+if (params.get('second')) configs.push({ ...configs[0], model: params.get('second'), camera: 'top_down', aspect_ratio: '4:3' });
 fetch((window as any).ORIGAMI_TESLA_ASSET_BASE + 'index.json', { cache: 'no-store' }).then(r => { if (!r.ok) throw 0; }).catch(() => { document.getElementById('hint')!.style.display = 'block'; });
 for (const cfg of configs) {
   const card = document.createElement('origami-tesla-card') as any;

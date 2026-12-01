@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { fetchJson, loadGltf, loadObj } from './assets';
+import { fetchJson, loadGltf, loadObj, yieldToBrowser } from './assets';
+import { CabinAirflow } from './airflow';
 import { MaterialFactory, type MaterialDesc } from './materials';
 import { resolveCable, resolveWheel, type CableDef, type LightGroup, type ModelDef, type PackManifest } from '../pack';
 import type { ChargingState } from '../types';
@@ -57,18 +58,22 @@ export function createTscnNodes(ov: SceneOverrides, glbRoot: THREE.Object3D, byN
 async function loadObjScene(ov: SceneOverrides, factory: MaterialFactory, base: string, materialFor?: (node: string, key: string, desc: MaterialDesc) => THREE.Material | undefined) {
   const root = new THREE.Group(); const byName: Record<string, THREE.Object3D> = {};
   const names = Object.keys(ov.nodes).sort((a, b) => (ov.nodes[a].parent || '').split('/').length - (ov.nodes[b].parent || '').split('/').length);
-  for (const name of names) {
+  const objects = await Promise.all(names.map(async name => {
+    const mesh = ov.nodes[name].mesh;
+    return mesh ? loadObj(mesh, base) : new THREE.Object3D();
+  }));
+  for (const [index, name] of names.entries()) {
     const v = ov.nodes[name];
     const parent = (!v.parent || v.parent === '.') ? root : byName[v.parent.split('/').pop()!] || root;
-    let o: THREE.Object3D;
+    const o = objects[index];
+    o.name = name;
     if (v.mesh) {
-      o = await loadObj(v.mesh, base); o.name = name;
       const meshes: THREE.Mesh[] = []; o.traverse(c => { if ((c as THREE.Mesh).isMesh) meshes.push(c as THREE.Mesh); });
       for (const [slot, key] of Object.entries(v.materials || {})) {
         const desc = ov.materials[key]; const mesh = meshes[+slot] || meshes[0]; if (!mesh) continue;
         mesh.material = materialFor?.(name, key, desc) || factory.build(desc, key);
       }
-    } else { o = new THREE.Object3D(); o.name = name; }
+    }
     if (v.matrix) new THREE.Matrix4().fromArray(v.matrix).decompose(o.position, o.quaternion, o.scale);
     if (v.visible !== undefined) o.visible = v.visible;
     parent.add(o); byName[name] = o;
@@ -113,6 +118,7 @@ interface Player { t: number; dir: number; json: AnimJson }
 export interface LoadOptions {
   manifest: PackManifest; modelId: string; base: string; factory: MaterialFactory;
   performance?: boolean; rhd?: boolean; plate?: 'eu' | 'us'; seats7?: boolean; wheels?: string | null; cable?: string;
+  onVisualChange?: () => void;
 }
 
 export class Vehicle {
@@ -125,13 +131,20 @@ export class Vehicle {
   wheelName: string | null = null;
   private players: Record<string, Player> = {};
   private lightState: Record<string, boolean> = {};
+  private wheelSpinners: { group: THREE.Group; axis: THREE.Vector3 }[] = [];
+  private wheelSpin = 0;
+  private spinTarget = 0;
+  private airflow?: CabinAirflow;
+  private disposed = false;
   private flash?: { until: number; timer: any };
   cable?: { group: THREE.Group; flow: FlowMaterial; state: ChargingState };
   private cablePending?: Promise<void>;
   private cableDef: CableDef | null;
+  private cablePlugged = false;
+  private chargingState: ChargingState = 'unknown';
 
   constructor(public readonly def: ModelDef, public readonly manifest: PackManifest, public readonly base: string,
-              public readonly factory: MaterialFactory, opts: LoadOptions) {
+              public readonly factory: MaterialFactory, private readonly opts: LoadOptions) {
     this.lights = opts.plate === 'eu' && def.lights_eu ? def.lights_eu : def.lights;
     this.cableDef = resolveCable(manifest, opts.cable, opts.plate);
   }
@@ -142,6 +155,7 @@ export class Vehicle {
     if (def.kind !== 'glb' || !def.glb) throw new Error(`${def.name}: only GLB-based vehicles are supported by this card version`);
     const v = new Vehicle(def, opts.manifest, opts.base, opts.factory, opts);
     const [gltf, ov] = await Promise.all([loadGltf(def.glb, opts.base), fetchJson<SceneOverrides>(def.overrides, opts.base)]);
+    await yieldToBrowser();
     v.root = gltf.scene; v.glbRoot = v.root.children[0] || v.root;
     applyOverrides(v.root, ov, v.nodes, opts.factory);
     createTscnNodes(ov, v.glbRoot, v.nodes);
@@ -152,7 +166,12 @@ export class Vehicle {
     if (!variant(opts.plate === 'us' ? 'plate_us' : 'plate_eu')) { v.setVisible(['Plate_EU'], opts.plate !== 'us'); v.setVisible(['Plate_US'], opts.plate === 'us'); }
     if (opts.seats7) variant('seats_7');
     v.buildMarkers();
-    await Promise.all([v.loadWheels(opts.wheels), v.loadBrakes(!!opts.performance), v.loadAnimations()]);
+    const parts = await Promise.allSettled([v.loadWheels(opts.wheels), v.loadBrakes(!!opts.performance), v.loadAnimations()]);
+    const failure = parts.find(part => part.status === 'rejected');
+    if (failure?.status === 'rejected') {
+      v.dispose();
+      throw failure.reason;
+    }
     for (const group of Object.values(v.lights)) { group.on.forEach(n => v.setVisible([n], false)); (group.off || []).forEach(n => v.setVisible([n], true)); }
     return v;
   }
@@ -202,7 +221,18 @@ export class Vehicle {
       scene = (await loadObjScene(await fetchJson<SceneOverrides>(w.overrides, this.base), this.factory, this.base)).root;
     } else return;
     if (w.root_matrix) new THREE.Matrix4().fromArray(w.root_matrix).decompose(scene.position, scene.quaternion, scene.scale);
-    for (const n of this.def.pivots.wheels) this.nodes[n]?.add(scene.clone(true));
+    const pivots = (this.def.pivots.wheels || []).map(name => this.nodes[name]);
+    for (const [i, pivot] of pivots.entries()) {
+      if (!pivot) continue;
+      const group = new THREE.Group();
+      group.add(scene.clone(true));
+      pivot.add(group);
+      const left = pivots[i - (i % 2)], right = pivots[i - (i % 2) + 1];
+      if (left && right) {
+        const axis = left.getWorldPosition(new THREE.Vector3()).sub(right.getWorldPosition(new THREE.Vector3()));
+        if (axis.lengthSq() > 0) this.wheelSpinners.push({ group, axis: axis.transformDirection(pivot.matrixWorld.clone().invert()) });
+      }
+    }
   }
 
   private async loadBrakes(performance: boolean) {
@@ -210,12 +240,34 @@ export class Vehicle {
     const set = (performance && sets.performance) || sets[this.def.brakes_default || 'standard'] || Object.values(sets)[0];
     if (!set) return;
     const pivots = this.def.pivots.brakes || [];
-    const [f, r] = await Promise.all([set.front ? fetchJson<SceneOverrides>(set.front, this.base) : null, set.rear ? fetchJson<SceneOverrides>(set.rear, this.base) : null]);
+    const [f, r] = await Promise.all([set.front, set.rear].map(async path => path
+      ? (await loadObjScene(await fetchJson<SceneOverrides>(path, this.base), this.factory, this.base)).root : null));
     for (const [i, pivot] of pivots.entries()) {
-      const ov = i < 2 ? f : r; if (!ov) continue;
-      const { root } = await loadObjScene(ov, this.factory, this.base);
-      const p = this.nodes[pivot]; if (p) { p.add(root); p.visible = true; }
+      const axle = i < 2 ? f : r;
+      const p = this.nodes[pivot]; if (axle && p) { p.add(axle.clone(true)); p.visible = true; }
     }
+  }
+
+  setDrive(speed: number, animate: boolean) {
+    // Use a representative wheel radius and cap visual spin to limit aliasing at road speed.
+    this.spinTarget = THREE.MathUtils.clamp(speed / 0.34, -15, 15);
+    if (!animate) this.wheelSpin = this.spinTarget;
+  }
+
+  setClimate(active: boolean) {
+    if (active && !this.airflow) {
+      const wheels = (this.def.pivots.wheels || []).slice(0, 4).map(name => this.nodes[name]);
+      if (wheels.length !== 4 || !wheels.every(Boolean)) return;
+      const [frontLeft, frontRight, rearLeft, rearRight] = wheels.map(wheel =>
+        this.root.worldToLocal(wheel.getWorldPosition(new THREE.Vector3())));
+      const track = frontRight.clone().sub(frontLeft);
+      const front = frontLeft.lerp(frontRight, 0.5);
+      const rear = rearLeft.lerp(rearRight, 0.5);
+      if (track.lengthSq() === 0 || front.distanceToSquared(rear) === 0) return;
+      this.airflow = new CabinAirflow(front, rear, track);
+      this.root.add(this.airflow.object);
+    }
+    if (this.airflow) this.airflow.object.visible = active;
   }
 
   private async loadAnimations() {
@@ -279,16 +331,30 @@ export class Vehicle {
   }
 
   // ---------- charge cable ----------
-  /** plugged → cable in the port (Vehicle.gd::update_charge_state); state drives PowerflowSingle */
+  /** A pending cable load always applies the most recent plug and charging states. */
   setCable(plugged: boolean, state: ChargingState) {
-    if (!plugged) { if (this.cable) this.cable.group.visible = false; return; }
-    if (!this.cable) {
-      if (!this.cableDef) return;
-      if (!this.cablePending) this.cablePending = this.loadCable(this.cableDef);
-      this.cablePending.then(() => this.setCable(true, state));
+    this.cablePlugged = plugged;
+    this.chargingState = state;
+    if (!this.cable && plugged && this.cableDef && !this.cablePending) {
+      this.cablePending = this.loadCable(this.cableDef).then(() => {
+        this.applyCable();
+        this.opts.onVisualChange?.();
+      }).catch(error => console.warn('origami-tesla-card: cable failed to load', error)).finally(() => {
+        this.cablePending = undefined;
+      });
+    } else {
+      this.applyCable();
+    }
+  }
+
+  private applyCable() {
+    if (!this.cable) return;
+    this.cable.group.visible = this.cablePlugged;
+    if (!this.cablePlugged) {
+      this.cable.state = 'disconnected';
       return;
     }
-    this.cable.group.visible = true;
+    const state = this.chargingState;
     this.cable.state = state;
     const f = this.cable.flow.flow;
     // port LED colours: green flowing while charging, solid green when complete, amber pulse when stopped / no power
@@ -299,6 +365,7 @@ export class Vehicle {
   }
   private async loadCable(cable: CableDef) {
     const ov = await fetchJson<SceneOverrides>(cable.overrides, this.base);
+    if (this.disposed) return;
     const T = this.factory.textures;
     // the flow node's PowerflowSingle ShaderMaterial carries the textures as params
     const flowNode = cable.flow_node && ov.nodes[cable.flow_node];
@@ -308,6 +375,7 @@ export class Vehicle {
     const flow = new FlowMaterial(bc ? T.texture(bc, { color: true }) : null, mra ? T.packed(mra, 1, 1) : null, desc?.params || {});
     flow.transparent = true;
     const { root } = await loadObjScene(ov, this.factory, this.base, (node) => node === cable.flow_node ? flow : undefined);
+    if (this.disposed) { this.disposeGeometry(root); flow.dispose(); return; }
     root.name = 'ChargeCable';
     ((this.def.pivots.charge_port && this.nodes[this.def.pivots.charge_port]) || this.glbRoot).add(root);
     this.cable = { group: root, flow, state: 'unknown' };
@@ -316,17 +384,36 @@ export class Vehicle {
   /** advance animations; returns true while something is still moving (caller keeps rendering) */
   update(dt: number): boolean {
     let busy = false;
+    if (this.wheelSpinners.length && (this.wheelSpin || this.spinTarget)) {
+      this.wheelSpin = THREE.MathUtils.damp(this.wheelSpin, this.spinTarget, 9, dt);
+      if (Math.abs(this.wheelSpin - this.spinTarget) < 0.02) this.wheelSpin = this.spinTarget;
+      for (const { group, axis } of this.wheelSpinners) group.rotateOnAxis(axis, this.wheelSpin * dt);
+      busy = this.wheelSpin !== 0;
+    }
+    if (this.airflow?.object.visible) { this.airflow.update(dt); busy = true; }
     for (const p of Object.values(this.players)) {
       if (p.dir === 0) continue;
       p.t = THREE.MathUtils.clamp(p.t + dt * p.dir, 0, p.json.length); this.applyAnim(p.json, p.t);
       if ((p.dir > 0 && p.t >= p.json.length) || (p.dir < 0 && p.t <= 0)) p.dir = 0; else busy = true;
     }
-    if (this.cable?.group.visible && this.cable.flow.flow.uFlowState.value !== 0) {
+    if (this.cable?.group.visible && (this.cable.state === 'charging' || this.cable.state === 'stopped')) {
       const u = this.cable.flow.flow; u.uTime.value = (u.uTime.value + dt) % u.uPulseFreq.value; busy = true;
     }
     if (this.flash) busy = true;
     return busy;
   }
 
-  dispose() { this.root?.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh) m.geometry.dispose(); }); }
+  private disposeGeometry(root: THREE.Object3D) {
+    const geometries = new Set<THREE.BufferGeometry>();
+    root.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh) geometries.add(m.geometry); });
+    for (const geometry of geometries) geometry.dispose();
+  }
+
+  dispose() {
+    this.disposed = true;
+    if (this.flash) clearTimeout(this.flash.timer);
+    this.airflow?.dispose();
+    this.cable?.flow.dispose();
+    if (this.root) this.disposeGeometry(this.root);
+  }
 }

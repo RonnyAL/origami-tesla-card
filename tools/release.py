@@ -23,7 +23,7 @@ RELEASE_FILES = (
     Path("LICENSE"), Path("NOTICE"),
     *(COMPONENT / name for name in (
         "__init__.py", "config_flow.py", "const.py", "manifest.json", "packs.py",
-        "repairs.py", "strings.json", "translations/en.json",
+        "repairs.py", "select.py", "strings.json", "translations/en.json",
     )),
     *BRAND_ICONS,
     BUNDLE,

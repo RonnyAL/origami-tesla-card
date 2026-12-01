@@ -4,6 +4,7 @@
 # confirmation path are exercised.
 
 input_boolean:
+  tesla_climate:      { name: "Dummy: climate on", icon: mdi:fan }
   tesla_frunk:        { name: "Dummy: frunk open",           icon: mdi:car-lifted-pickup }
   tesla_trunk:        { name: "Dummy: trunk open",           icon: mdi:car-back }
   tesla_charge_port:  { name: "Dummy: charge port open",     icon: mdi:ev-plug-ccs2 }
@@ -21,6 +22,10 @@ input_boolean:
   tesla_drl:          { name: "Dummy: daytime running lights", icon: mdi:car-light-dimmed }
 
 input_select:
+  tesla_gear:
+    name: "Dummy: gear"
+    options: [p, d, r]
+    initial: p
   tesla_charging_state:
     name: "Dummy: charging state"
     icon: mdi:battery-charging
@@ -29,6 +34,13 @@ input_select:
     initial: disconnected
 
 input_number:
+  tesla_speed:
+    name: "Dummy: vehicle speed"
+    min: 0
+    max: 130
+    step: 1
+    unit_of_measurement: km/h
+    icon: mdi:speedometer
   tesla_latency:
     name: "Dummy: command latency (s)"
     icon: mdi:timer-sand

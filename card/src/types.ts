@@ -19,7 +19,8 @@ export type ChannelId =
   | 'frunk' | 'trunk' | 'charge_port' | 'lock'
   | 'door_fl' | 'door_fr' | 'door_rl' | 'door_rr'
   | 'window_fl' | 'window_fr' | 'window_rl' | 'window_rr'
-  | 'charge_cable' | 'charging' | 'headlights' | 'drl' | 'flash_lights';
+  | 'charge_cable' | 'charging' | 'headlights' | 'drl' | 'flash_lights'
+  | 'driving' | 'speed' | 'climate' | 'camera_preset';
 
 export type ChargingState = 'charging' | 'complete' | 'stopped' | 'disconnected' | 'unknown';
 
@@ -44,6 +45,8 @@ export interface CardConfig {
   camera?: string;                // preset name from the pack (parked, top_down, charging, …) or "free"
   aspect_ratio?: string;          // e.g. "16:9"
   height?: number;                // px, overrides aspect_ratio
+  interactive?: boolean;         // orbit and optional hotspots, off by default
+  transparent?: boolean;
   hotspots?: boolean;
   entities?: Partial<Record<ChannelId, string>>;
   states?: Partial<Record<ChannelId, Record<string, string[]>>>;
@@ -55,4 +58,7 @@ export interface VehicleState {
   door_fl: boolean; door_fr: boolean; door_rl: boolean; door_rr: boolean;
   window_fl: boolean; window_fr: boolean; window_rl: boolean; window_rr: boolean;
   charge_cable: boolean; charging: ChargingState; headlights: boolean; drl: boolean;
+  speed: number;                   // signed metres per second
+  climate: boolean;
+  camera_preset: string;
 }
