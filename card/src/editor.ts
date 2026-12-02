@@ -27,32 +27,35 @@ const CHANNEL_DOMAINS: Record<ChannelId, string[]> = {
 
 const LABELS: Record<string, string> = {
   device_id: 'Tesla Fleet device', model: 'Model', trim: 'Trim', paint: 'Paint', wheels: 'Wheels', plate: 'Plate', seats: 'Seats', cable: 'Charge cable',
-  theme: 'Theme', camera: 'Default camera', aspect_ratio: 'Aspect ratio', rhd: 'Right-hand drive', hotspots: 'Show hotspots',
-  interactive: 'Enable orbit and vehicle controls', transparent: 'Transparent background',
+  camera: 'Initial camera', aspect_ratio: 'Aspect ratio', height: 'Viewport height', rhd: 'Right-hand drive',
+  instance_id: 'Card instance ID', camera_animations: 'Animate camera and cutaway',
   frunk: 'Frunk', trunk: 'Trunk', charge_port: 'Charge port door', lock: 'Lock',
   door_fl: 'Front left door', door_fr: 'Front right door', door_rl: 'Rear left door', door_rr: 'Rear right door',
   window_fl: 'Front left window', window_fr: 'Front right window', window_rl: 'Rear left window', window_rr: 'Rear right window',
   charge_cable: 'Charge cable connected', charging: 'Charging state', headlights: 'Headlights', drl: 'Daytime running lights',
   flash_lights: 'Flash lights',
-  driving: 'Gear or driving state', speed: 'Vehicle speed', climate: 'Climate state', camera_preset: 'Camera selector',
+  driving: 'Gear or driving state', speed: 'Vehicle speed', climate: 'Climate state', camera_preset: 'Optional development camera entity',
 };
 
 const HELPERS: Record<string, string> = {
   device_id: 'Optional. Maps every channel from the Tesla Fleet entity registry; entities below add to or override that mapping.',
   model: 'Vehicles from your installed asset packs.',
-  frunk: 'cover (open/closed) or on/off entity; the hotspot calls cover.open_cover',
-  trunk: 'cover or on/off entity; hotspot calls cover.open_cover / close_cover',
-  charge_port: 'cover or on/off entity; hotspot calls cover.open_cover / close_cover',
-  lock: 'lock (locked/unlocked) or on/off entity; hotspot calls lock.lock / unlock',
+  frunk: 'Cover or on/off entity for frunk position.',
+  trunk: 'Cover or on/off entity for charge port position.',
+  charge_port: 'Cover or on/off entity for charge port position.',
+  lock: 'Lock or on/off entity for the lock state.',
   charging: 'Tesla Fleet charging state sensor (charging, complete, stopped, …) or any on/off entity',
   charge_cable: 'on = cable plugged in',
-  flash_lights: 'button/script pressed by the lights hotspot',
+  flash_lights: 'Legacy flash-lights mapping.',
   headlights: 'no Tesla Fleet equivalent – e.g. a BLE binary sensor',
   drl: 'no Tesla Fleet equivalent',
-  driving: 'Drive, reverse or on. Used for wheel motion when speed is unavailable.',
-  speed: 'Uses Fleet speed or matching Tesla Telemetry speed when available. Choose an entity here to override it.',
+  driving: 'Gear for direction and Park detection, or a movement sensor.',
+  speed: 'Prefers matching Tesla Telemetry and falls back to Fleet. Choose an entity here to override it.',
   climate: 'Climate mode or an on/off entity. Drives cabin airflow on supported packs.',
-  camera_preset: 'Uses the Origami Tesla Camera selector by default. Choose another entity here for individual control of this card.',
+  camera_preset: 'Optional shared selector for testing. A local camera request takes priority.',
+  instance_id: 'Unique target for camera requests from other dashboard components.',
+  aspect_ratio: 'The viewport follows the available width. Default is 2:1.',
+  height: 'Optional height in pixels. Leaving it empty uses the aspect ratio.',
 };
 
 /** Visual editor: device + look (from the asset pack) + one entity picker per channel. `states:` / `actions:` stay YAML. */
@@ -96,19 +99,20 @@ export class OrigamiTeslaCardEditor extends LitElement {
       if (entry.variants.includes('plate_eu') && entry.variants.includes('plate_us')) look.push({ name: 'plate', selector: plain(['eu', 'us']) });
       if (entry.variants.includes('seats_7')) look.push({ name: 'seats', selector: sel([{ value: '5', label: '5' }, { value: '7', label: '7' }]) });
       if (m && Object.keys(m.cables || {}).length > 1) look.push({ name: 'cable', selector: plain(['auto', ...Object.keys(m.cables)]) });
-      if (this.config.transparent === false) look.push({ name: 'theme', selector: plain(['auto', 'dark', 'light']) });
       const cameras = Object.keys(m?.environment?.presets || { parked: 1, top_down: 1 });
-      if (this.config.interactive || this.config.camera === 'free') cameras.push('free');
       look.push({ name: 'camera', selector: plain(cameras) });
-      look.push({ name: 'aspect_ratio', selector: { text: {} } });
     }
-    const flags = [{ name: 'transparent', selector: { boolean: {} } }, { name: 'interactive', selector: { boolean: {} } }];
-    if (this.config.interactive) flags.push({ name: 'hotspots', selector: { boolean: {} } });
-    if (pick?.entry.variants.includes('rhd')) flags.unshift({ name: 'rhd', selector: { boolean: {} } });
+    if (pick?.entry.variants.includes('rhd')) look.push({ name: 'rhd', selector: { boolean: {} } });
+    const presentation = [
+      { name: 'instance_id', selector: { text: {} } },
+      { name: 'aspect_ratio', selector: { text: {} } },
+      { name: 'height', selector: { number: { min: 1, mode: 'box', unit_of_measurement: 'px' } } },
+      { name: 'camera_animations', selector: { boolean: {} } },
+    ];
     return [
       { name: 'device_id', selector: { device: { filter: { integration: 'tesla_fleet' } } } },
       ...(look.length ? [{ type: 'grid', name: '', schema: look }] : []),
-      { type: 'grid', name: '', schema: flags },
+      { type: 'grid', name: '', schema: presentation },
       { type: 'expandable', name: 'entities', title: 'Entities', icon: 'mdi:car-connected',
         expanded: !this.config.device_id && !!this.config.entities && Object.keys(this.config.entities).length > 0,
         schema: [
@@ -133,6 +137,9 @@ export class OrigamiTeslaCardEditor extends LitElement {
     if (Object.keys(entities).length) value.entities = entities; else delete value.entities;
     if (!value.device_id) delete value.device_id;
     if (!value.paint) delete value.paint;
+    if (value.instance_id?.trim()) value.instance_id = value.instance_id.trim();
+    else delete value.instance_id;
+    if (!(Number(value.height) > 0)) delete value.height;
     if ((value as any).seats !== undefined) (value as any).seats = Number((value as any).seats) === 7 ? 7 : 5;
     this.config = value;
     this.loadManifest();
@@ -144,8 +151,8 @@ export class OrigamiTeslaCardEditor extends LitElement {
     const pick = this.modelPick();
     const noPack = this.index !== undefined && !pick;
     const defaults = {
-      trim: 'premium', plate: 'eu', seats: '5', cable: 'auto', theme: 'auto', camera: 'parked',
-      aspect_ratio: '16:9', transparent: true, interactive: false, hotspots: true, model: undefined, wheels: undefined,
+      trim: 'premium', plate: 'eu', seats: '5', cable: 'auto', camera: 'parked',
+      aspect_ratio: '2:1', camera_animations: true, model: undefined, wheels: undefined,
     };
     if (pick) { defaults.model = pick.id; defaults.wheels = pick.entry.default_wheel; }
     const data = { ...defaults, ...this.config, seats: String((this.config as any).seats ?? 5), entities: { ...(this.config.entities || {}) } };

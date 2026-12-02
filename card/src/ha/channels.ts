@@ -1,4 +1,4 @@
-import type { ActionConfig, CardConfig, ChannelId, ChargingState, HassEntity, HomeAssistant } from '../types';
+import type { CardConfig, ChannelId, ChargingState, HassEntity, HomeAssistant } from '../types';
 
 /**
  * Channels turn Home Assistant entities into vehicle state. Every channel can be mapped to any entity of any
@@ -35,32 +35,36 @@ const DISCOVERY: { key: string; domain: string; channel: ChannelId; rhdChannel?:
 
 interface RegistryEntry { entity_id: string; device_id?: string | null; translation_key?: string | null; platform?: string; disabled_by?: string | null }
 interface RegistryDevice { id: string; identifiers?: [string, string][] }
+type MotionEntities = Partial<Record<'speed' | 'driving', string>>;
 
 /** Use Tesla Telemetry motion only when its vehicle identifier matches the selected Fleet device. */
 async function discoverTelemetryMotion(
-  hass: HomeAssistant, config: CardConfig, reg: RegistryEntry[], entities: Partial<Record<ChannelId, string>>,
-) {
+  hass: HomeAssistant, config: CardConfig, reg: RegistryEntry[],
+): Promise<MotionEntities> {
+  const entities: MotionEntities = {};
   const channels = [['speed', 'vehicle_speed'], ['driving', 'gear']] as const;
-  const missing = channels.filter(([channel]) => !entities[channel] && !config.entities?.[channel]);
+  const automatic = channels.filter(([channel]) => !config.entities?.[channel]);
   const telemetry = reg.filter(e => e.platform === 'tesla_telemetry' && !e.disabled_by
-    && e.entity_id.startsWith('sensor.') && missing.some(([, key]) => key === e.translation_key));
-  if (!telemetry.length) return;
+    && e.entity_id.startsWith('sensor.') && automatic.some(([, key]) => key === e.translation_key));
+  if (!telemetry.length) return entities;
 
   const devices = await hass.callWS<RegistryDevice[]>({ type: 'config/device_registry/list' });
   const fleet = devices.find(d => d.id === config.device_id);
   const vin = fleet?.identifiers?.find(([domain, id]) => domain === 'tesla_fleet' && /^[A-HJ-NPR-Z0-9]{17}$/i.test(id))?.[1];
-  if (!vin) return;
+  if (!vin) return entities;
   const matching = new Set(devices.filter(d => d.identifiers?.some(([domain, id]) =>
     domain === 'tesla_telemetry' && id.toUpperCase() === vin.toUpperCase())).map(d => d.id));
-  for (const [channel, key] of missing) {
+  for (const [channel, key] of automatic) {
     const candidates = telemetry.filter(e => e.device_id && matching.has(e.device_id) && e.translation_key === key);
     if (candidates.length === 1) entities[channel] = candidates[0].entity_id;
   }
+  return entities;
 }
 
 /** Resolve the entity for every channel: explicit `entities:` first, then the device's entity registry. */
 export async function resolveEntities(hass: HomeAssistant, config: CardConfig) {
   const entities: Partial<Record<ChannelId, string>> = {};
+  const motionFallback: MotionEntities = {};
   let registryUnavailable = false;
   if (config.device_id) {
     try {
@@ -71,14 +75,19 @@ export async function resolveEntities(hass: HomeAssistant, config: CardConfig) {
         const d = DISCOVERY.find(x => x.key === e.translation_key && x.domain === domain);
         if (d) entities[config.rhd && d.rhdChannel ? d.rhdChannel : d.channel] = e.entity_id;
       }
-      await discoverTelemetryMotion(hass, config, reg, entities);
+      const streamed = await discoverTelemetryMotion(hass, config, reg);
+      for (const channel of ['speed', 'driving'] as const) {
+        if (!streamed[channel]) continue;
+        motionFallback[channel] = entities[channel];
+        entities[channel] = streamed[channel];
+      }
     } catch (err) {
       registryUnavailable = true;
       console.warn('origami-tesla-card: entity registry lookup failed', err);
     }
   }
   for (const [ch, id] of Object.entries(config.entities || {})) if (id) entities[ch as ChannelId] = id;
-  return { entities, registryUnavailable };
+  return { entities, motionFallback, registryUnavailable };
 }
 
 const has = (list: string[] | undefined, s: string) => !!list?.some(x => String(x).toLowerCase() === s);
@@ -103,21 +112,22 @@ export function readBool(entity: HassEntity | undefined, channel: ChannelId, con
 
 const SPEED_UNITS: Record<string, number> = { 'm/s': 1, 'mph': 0.44704, 'mi/h': 0.44704, 'km/h': 1 / 3.6, 'kn': 1852 / 3600 };
 
-/** Prefer measured motion, using gear for direction and as a fallback when speed is unavailable. */
+/** Measured motion takes priority. A mapped motion signal can stand in for an unavailable speed sensor. */
 export function readDriveSpeed(speed: HassEntity | undefined, gear: HassEntity | undefined, config: CardConfig): number {
   const mode = availableState(gear);
   const custom = config.states?.driving;
   const reverse = !!mode && has(custom?.reverse ?? ['r', 'reverse', 'reversing'], mode);
-  const forward = !!mode && has(custom?.on ?? ['d', 'drive', 'driving', 'moving', 'on', 'true', '1'], mode);
+  const motion = !!mode && has(custom?.on ?? ['driving', 'moving', 'on', 'true', '1'], mode);
+  if (!motion && !reverse && mode && ['p', 'park', 'parked'].includes(mode)) return 0;
   const measured = availableState(speed);
   const value = measured === undefined ? NaN : Number(measured);
   if (Number.isFinite(value)) {
-    const unit = String(speed.attributes.unit_of_measurement || 'km/h').toLowerCase();
+    const unit = String(speed.attributes.unit_of_measurement || 'km/h').trim().toLowerCase();
     const metresPerSecond = value * (SPEED_UNITS[unit] ?? SPEED_UNITS['km/h']);
     if (Math.abs(metresPerSecond) < 0.05) return 0;
     return reverse ? -Math.abs(metresPerSecond) : metresPerSecond;
   }
-  return reverse ? -2 : forward ? 2 : 0;
+  return motion ? (reverse ? -2 : 2) : 0;
 }
 
 export function readCharging(entity: HassEntity | undefined, config: CardConfig): ChargingState {
@@ -133,26 +143,4 @@ export function readCharging(entity: HassEntity | undefined, config: CardConfig)
   for (const [k, v] of Object.entries(table)) if (has(v, s)) return k as ChargingState;
   if (readBool(entity, 'charging', config)) return 'charging';
   return 'unknown';
-}
-
-/** Default services for hotspot actions; `actions:` in the config overrides any of them (keys below). */
-export function actionFor(key: string, config: CardConfig, entities: Partial<Record<ChannelId, string>>): ActionConfig | undefined {
-  if (config.actions?.[key]) return config.actions[key];
-  const tgt = (ch: ChannelId) => entities[ch] ? { entity_id: entities[ch] } : undefined;
-  const defaults: Record<string, () => ActionConfig | undefined> = {
-    frunk_open:        () => tgt('frunk') && { action: 'cover.open_cover', target: tgt('frunk') },
-    trunk_open:        () => tgt('trunk') && { action: 'cover.open_cover', target: tgt('trunk') },
-    trunk_close:       () => tgt('trunk') && { action: 'cover.close_cover', target: tgt('trunk') },
-    charge_port_open:  () => tgt('charge_port') && { action: 'cover.open_cover', target: tgt('charge_port') },
-    charge_port_close: () => tgt('charge_port') && { action: 'cover.close_cover', target: tgt('charge_port') },
-    lock:              () => tgt('lock') && { action: 'lock.lock', target: tgt('lock') },
-    unlock:            () => tgt('lock') && { action: 'lock.unlock', target: tgt('lock') },
-    flash_lights:      () => tgt('flash_lights') && { action: 'button.press', target: tgt('flash_lights') },
-  };
-  return defaults[key]?.();
-}
-
-export async function runAction(hass: HomeAssistant, a: ActionConfig) {
-  const [domain, service] = a.action.split('.');
-  return hass.callService(domain, service, a.data || {}, a.target);
 }

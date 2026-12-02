@@ -2,7 +2,7 @@
 
 Origami Tesla is an independent Home Assistant integration and Lovelace card for the Origami dashboard, based on Koen
 Hendriks's [Tesla View](https://github.com/koenhendriks/tesla-view). It renders a user-supplied vehicle pack in a live
-Three.js scene. Home Assistant entities drive doors, windows, frunk, trunk, charge port, charging, locks and lights.
+Three.js scene. Home Assistant entities drive closures, wheel motion, lights, charging and cabin airflow.
 The visual editor discovers options from installed packs and lets you map entities from Tesla Fleet, BLE, MQTT or
 other integrations.
 
@@ -23,8 +23,9 @@ mode. For YAML resources, add the full module URL printed in the Home Assistant 
 
 ### HACS
 
-Once a release is available, add this project as a HACS custom repository with the **Integration** category.
-HACS installs the `origami_tesla.zip` attached to a GitHub release. Use the local ZIP above for pre-release testing.
+Add this project as a HACS custom repository in the **Integration** category. Update Origami Tesla from that repository
+and restart Home Assistant so it registers the versioned frontend resource. Reload the dashboard. The release attaches
+`origami_tesla.zip`, and previously imported packs remain in the integration’s data directory. [GitHub releases](https://github.com/RonnyAL/origami-tesla-card/releases)
 
 ### Coexistence with Tesla View
 
@@ -51,38 +52,32 @@ Use a private installation or restrict external access to that route before impo
 
 ## Add the card
 
-Pick **Origami Tesla** from the card picker: the visual editor lists the models, wheels, paints, camera presets and options
-your packs provide, plus an *Entities* section with a picker per channel. The default view is display-only with a
-transparent background. Place your controls elsewhere on the dashboard, or opt into the card controls with
-`interactive: true`. Or use YAML:
+Pick **Origami Tesla** in the card picker. The visual editor reads models, wheels, paint choices and camera presets
+from the installed packs. The card has a transparent, display-only viewport. Place dashboard controls alongside it.
 
 ```yaml
 type: custom:origami-tesla-card
-device_id: <your Tesla Fleet vehicle device>   # entities are auto-mapped from this device
-model: bayberry        # a model id from your pack (see the editor); default: the pack's default model
-trim: premium          # premium | performance (when the model has a performance variant)
-paint: UltraRed        # paint name from the pack; default: the app's fallback paint
-wheels: Crossflow19    # API wheel name from the pack; default: the model's default wheel
-plate: eu              # eu | us
-seats: 5               # 5 | 7 (when the model has a 7-seat variant)
-cable: auto            # auto | CCS | EU | US … (charge cable model)
-rhd: false             # right-hand drive interior
-transparent: true      # default. Set false for a solid, theme-dependent background
-theme: auto            # for a solid background. auto (follows HA dark mode) | dark | light
-camera: parked         # default framing. Other presets come from the pack
-aspect_ratio: "16:9"   # or height: 360
-interactive: false     # default. Enables orbit and optional hotspots when true
+device_id: <your Tesla Fleet vehicle device>
+model: bayberry
+paint: UltraRed
+wheels: Crossflow19
+camera: parked
+instance_id: garage-y
+aspect_ratio: "2:1"
+camera_animations: true
 ```
+
+The viewport follows its parent’s width. Set `height` in pixels to use a fixed height or set `aspect_ratio` to change
+the default 2:1 viewport. A containing component can set `--origami-tesla-height` or `--origami-tesla-aspect-ratio`
+on the card. The editor also offers wheel, trim, plate, seats, right-hand-drive and cable choices where the pack
+supports them. Home Assistant’s system reduced-motion setting applies to camera and roof transitions.
 
 ### Mapping entities
 
-With `device_id` the card discovers supported Tesla Fleet entities by registry `translation_key`
-(`vehicle_state_ft` → frunk, `vehicle_state_rt` → trunk, `charge_state_charge_port_door_open` → charge port,
-`vehicle_state_locked` → lock, `vehicle_state_df/pf/dr/pr` → doors, `…_window` → windows, `charge_state_conn_charge_cable`
-→ cable, `charge_state_charging_state` → charging, `drive_state_speed` → speed, `drive_state_shift_state` → driving,
-`driver_temp` → climate, `flash_lights` → flash). If a Fleet speed or gear entity is disabled or missing, the card looks
-for the corresponding Tesla Telemetry sensor on a device with the same VIN. You can point any channel at any
-entity in the visual editor (*Entities* section) or in YAML:
+The selected Fleet device supplies automatic mappings for supported closures, cable, charging, speed, gear and climate.
+The card prefers speed and gear from Tesla Telemetry when its vehicle identifier matches the selected Fleet device.
+If a streamed reading is unavailable, its Fleet counterpart can supply the state. An explicit mapping in **Entities**
+or YAML always takes priority.
 
 ```yaml
 entities:
@@ -90,52 +85,34 @@ entities:
   trunk: cover.model_y_trunk
   charge_port: cover.model_y_charge_port_door
   charge_cable: binary_sensor.ble_charge_cable_connected
-  charging: sensor.model_y_charging          # charging|starting → flow, complete → solid, stopped|no_power → amber pulse
-  speed: sensor.model_y_speed                # km/h by default. m/s and mph also supported
-  driving: sensor.model_y_shift_state        # D/R or a binary driving signal when speed is unavailable
+  charging: sensor.model_y_charging
+  speed: sensor.model_y_speed
+  driving: sensor.model_y_shift_state
   climate: climate.model_y_driver_temperature
-  camera_preset: input_select.tesla_camera   # optional override of the integration's shared selector
-  lock: lock.model_y_lock
-  door_fl: binary_sensor.model_y_front_driver_door      # door_fr door_rl door_rr, window_fl … window_rr
-  headlights: binary_sensor.ble_headlights   # no Fleet equivalent – optional
-  drl: …
-  flash_lights: button.model_y_flash_lights
-states:                                       # what counts as "on" / which enum values mean what (YAML only)
+  door_fl: binary_sensor.model_y_front_driver_door
+  headlights: binary_sensor.ble_headlights
+states:
   headlights: { on: ["on", "true", "1"] }
   charging: { charging: [charging, starting], complete: [complete], stopped: [stopped, no_power] }
-actions:                                      # override the service a hotspot calls (YAML only)
-  trunk_open: { action: cover.open_cover, target: { entity_id: cover.model_y_trunk } }
-  # keys: frunk_open trunk_open trunk_close charge_port_open charge_port_close lock unlock flash_lights
 ```
 
-Default readers: `cover` open/opening → open, `lock` locked → locked, everything else `on`. Commands are shown
-optimistically for up to 60 s until the entity confirms; failures (e.g. missing vehicle command key) show a toast. The
-frunk can only be opened – the Tesla API has no close command, so its hotspot says so once open.
+Use actual speed for wheel motion. The card handles km/h, mph, m/s and knots, reverses the wheels in reverse gear,
+and stops them in Park or at zero speed. If speed is unavailable, a mapped movement sensor can still drive the wheels.
+A gear reading by itself can only tell the card whether the car is in Drive or Reverse. Headlights can use their own
+entity. Daytime running lights follow motion unless explicitly mapped.
 
-Wheel spin uses the speed reading and reverses in reverse gear. Map **Vehicle speed** when the reading comes from a
-separate telemetry device. A reading of zero stops the wheels. When speed is
-unavailable, drive, reverse or an on/off driving entity supplies a representative animation speed. Without a mapped
-DRL entity, the pack’s daytime running lights follow motion. Headlights follow their own entity.
+### Camera and climate
 
-### Climate and camera controls
+Configure an initial `camera` and set `instance_id` when another dashboard component needs to select a preset.
+Camera requests stay within the viewing browser. A manually mapped `entities.camera_preset` remains available
+for testing with a shared HA selector. Turning on HVAC animates supported packs while the viewing perspective
+continues to follow its own settings. [External camera API](docs/camera-api.md)
 
-A climate entity in an active mode, or a mapped on/off signal, shows airflow on packs with [baked cabin airflow](docs/airflow-pack.md).
-The climate camera fades the roof when the pack supplies cutaway materials. Existing packs continue to load and
-animate vehicle state. The card follows the integration’s
-**Origami Tesla Camera** selector (`select.origami_tesla_camera`) by default. Use it in other dashboard cards or automations. Select
-`climate` when opening your climate controls and `default` when closing them. `default` returns to the card’s
-configured camera while airflow continues to follow the climate entity.
-
-```yaml
-action: select.select_option
-target:
-  entity_id: select.origami_tesla_camera
-data:
-  option: climate  # use default to return to the card's camera
-```
-
-The selector can be shared across cards. Map your own `input_select` for independent camera controls or for additional
-preset names from your pack. Cards fall back to their configured camera when a requested preset is unavailable.
+The climate camera reveals pack-defined cabin cutaway materials. Packs with [baked cabin airflow](docs/airflow-pack.md)
+also animate heating and cooling. Existing packs, including the original format-1 packs, still load after upgrading.
+Reimport an enhanced private pack to add the new airflow profile. An explicitly mapped camera entity still works.
+A card that previously relied on the automatic shared selector can explicitly map it under **Entities** or use
+the browser-local API. Older `interactive`, `hotspots`, `actions`, `transparent`, and `theme` options can be removed.
 
 ## Development
 
@@ -153,7 +130,8 @@ python3 tools/smoke-server.py    # http://127.0.0.1:8767/
 python3 tools/release.py check
 ```
 
-Use the optional [throwaway Home Assistant](dev-hass/README.md) for the config and Repairs flows and the native editor.
+The mock harness can simulate speed, gear, HVAC, camera selection and viewport dimensions. Select the climate camera
+to exercise roof cutaway. Append `?second=model3_high` to load a second independently targeted card. Use the optional [throwaway Home Assistant](dev-hass/README.md) for the config and Repairs flows and the native editor.
 Production serves the built JavaScript and uploaded packs directly from Home Assistant. See [AGENTS.md](AGENTS.md)
 for repository rules and the [technical roadmap](docs/roadmap.md) for renderer and dashboard milestones.
 

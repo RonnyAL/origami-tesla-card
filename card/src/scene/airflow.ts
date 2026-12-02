@@ -69,8 +69,9 @@ export class CabinAirflow {
 
   set visible(value: boolean) { for (const mesh of this.meshes) mesh.visible = value; }
 
-  setHeating(heating: boolean) {
-    const tint = heating ? this.def.heating_tint : undefined;
+  setAppearance(heating: boolean, climateView: boolean) {
+    const viewTint = climateView ? this.def.climate_tint?.[heating ? 'heat' : 'cool'] : undefined;
+    const tint = viewTint ?? (heating ? this.def.heating_tint : undefined);
     this.tint.setRGB(tint?.[0] ?? 1, tint?.[1] ?? 1, tint?.[2] ?? 1);
   }
 

@@ -42,7 +42,9 @@ export interface CardConfig {
   cable?: string;                 // auto | CCS | EU | US …
   rhd?: boolean;
   theme?: 'auto' | 'dark' | 'light';
-  camera?: string;                // preset name from the pack (parked, top_down, charging, …) or "free"
+  camera?: string;                // initial preset from the pack
+  instance_id?: string;           // unique browser-local camera event target
+  camera_animations?: boolean;    // camera and roof transitions, respecting system reduced motion
   aspect_ratio?: string;          // e.g. "16:9"
   height?: number;                // px, overrides aspect_ratio
   interactive?: boolean;         // orbit and optional hotspots, off by default
@@ -61,5 +63,4 @@ export interface VehicleState {
   speed: number;                   // signed metres per second
   climate: boolean;
   climate_heating: boolean;
-  camera_preset: string;
 }

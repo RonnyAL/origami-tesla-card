@@ -2,9 +2,10 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>origami-tesla-card – dev harness</title>
 <style>
-  body{margin:0;background:#111;color:#ddd;font:13px system-ui,sans-serif;display:grid;grid-template-columns:1fr 300px;height:100vh}
+  body{margin:0;background:#111;color:#ddd;font:13px system-ui,sans-serif;display:grid;grid-template-columns:minmax(0,1fr) 300px;height:100vh}
   #cards{padding:16px;display:flex;flex-direction:column;gap:16px;overflow:auto}
   #panel{padding:12px;background:#1a1d24;overflow:auto;border-left:1px solid #2a2f3a}
   #panel h3{margin:8px 0 4px;font-size:12px;color:#8fa}
@@ -13,12 +14,28 @@
   #log{white-space:pre-wrap;font:11px monospace;color:#bbb;max-height:40vh;overflow:auto}
   origami-tesla-card{display:block;max-width:900px}
   ha-card{display:block;background:#1c1c1c;border-radius:12px;box-shadow:0 2px 8px #0008}
+  #simulation label{display:block;margin:4px 0}
+  #simulation input{width:90px}
+  @media (max-width:700px) {
+    body{grid-template-columns:1fr;grid-template-rows:minmax(220px,1fr) minmax(180px,42vh)}
+    #panel{border-left:0;border-top:1px solid #2a2f3a}
+  }
 </style>
 <script>window.ORIGAMI_TESLA_ASSET_BASE = location.origin + '/origami_tesla/';</script>
 </head>
 <body>
 <div id="cards"><p id="hint" style="display:none;padding:16px;color:#fa6">No asset pack in the harness – run <code>npm run dev:assets -- path/to/tesla-view-pack-….zip</code> and reload.</p></div>
-<div id="panel"><h3>mock entities</h3><div id="toggles"></div><h3>callService log</h3><div id="log"></div></div>
+<div id="panel">
+  <h3>Simulation</h3>
+  <div id="simulation">
+    <label>Speed (km/h) <input id="speed" inputmode="decimal" value="0"></label>
+    <label>Card width (px) <input id="width" inputmode="numeric" placeholder="Auto"></label>
+    <label>Card height (px) <input id="height" inputmode="numeric" placeholder="Auto"></label>
+    <div id="cameras" aria-label="Local camera presets"></div>
+  </div>
+  <h3>Mock entities</h3><div id="toggles"></div>
+  <h3>Service and registry log</h3><div id="log"></div>
+</div>
 <script type="module" src="./mock-hass.ts"></script>
 </body>
 </html>

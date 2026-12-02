@@ -24,6 +24,7 @@ export interface AirflowDef {
   duration_s: number;
   surfaces: { node: string; width: number; height: number }[];
   heating_tint?: [number, number, number];
+  climate_tint?: { cool: [number, number, number]; heat: [number, number, number] };
   roof_materials?: string[];
 }
 export interface ModelDef {
@@ -41,7 +42,19 @@ export interface WheelDef {
   glb?: string | null; root?: string; overrides?: string | null; root_matrix?: number[] | null; reason?: string;
 }
 export interface CableDef { overrides: string; flow_node: string | null; root?: string }
-export interface EnvPreset { sky_rot_deg: number[]; env_energy: number; amb_energy: number; camera: { pivot_deg: number[]; offset: number[]; target?: number[] }; roof_cutaway?: boolean }
+export interface EnvPreset {
+  sky_rot_deg: number[];
+  env_energy: number;
+  amb_energy: number;
+  camera: {
+    pivot_deg: number[];
+    offset: number[];
+    target?: number[];
+    fov?: number;
+    framing?: { fill?: number; center?: [number, number] };
+  };
+  roof_cutaway?: boolean;
+}
 export interface PackEnvironment {
   panorama: string | null; renderer: string; presets: Record<string, EnvPreset>; fallback: string;
   fallback_energy?: { env_energy: number; amb_energy: number }; fov: number; bg: { dark: string; light: string };

@@ -27,9 +27,9 @@ const ENT: Record<string, { state: string; key: string; attributes?: any }> = {
 const CYCLES: Record<string, string[]> = {
   cover: ['closed', 'open'], lock: ['locked', 'unlocked'], binary_sensor: ['off', 'on'],
   'sensor.model_y_charging': ['disconnected', 'charging', 'complete', 'stopped'],
-  'sensor.model_y_shift_state': ['p', 'd', 'r'],
+  'sensor.model_y_shift_state': ['p', 'd', 'r', 'n'],
   'sensor.model_y_speed': ['0', '15', '60', 'unavailable'],
-  'climate.model_y_climate': ['off', 'heat_cool'],
+  'climate.model_y_climate': ['off', 'cool', 'heat'],
   'select.origami_tesla_camera': ['default', 'climate', 'drive', 'charging', 'top_down'],
 };
 
@@ -83,12 +83,12 @@ function renderToggles() {
 
 const params = new URLSearchParams(location.search);
 const look: any = {};
-for (const k of ['model', 'paint', 'wheels', 'trim', 'plate', 'camera', 'seats', 'cable']) if (params.get(k)) look[k] = params.get(k);
+for (const k of ['model', 'paint', 'wheels', 'trim', 'plate', 'camera', 'seats', 'cable', 'aspect_ratio', 'height']) if (params.get(k)) look[k] = params.get(k);
 const configs: any[] = [
-  { type: 'custom:origami-tesla-card', device_id: DEVICE,
+  { type: 'custom:origami-tesla-card', device_id: DEVICE, instance_id: 'primary',
     entities: { headlights: 'binary_sensor.ble_headlights' }, ...look },
 ];
-if (params.get('second')) configs.push({ ...configs[0], model: params.get('second'), camera: 'top_down', aspect_ratio: '4:3' });
+if (params.get('second')) configs.push({ ...configs[0], instance_id: 'secondary', model: params.get('second'), camera: 'top_down' });
 fetch((window as any).ORIGAMI_TESLA_ASSET_BASE + 'index.json', { cache: 'no-store' }).then(r => { if (!r.ok) throw 0; }).catch(() => { document.getElementById('hint')!.style.display = 'block'; });
 for (const cfg of configs) {
   const card = document.createElement('origami-tesla-card') as any;
@@ -96,4 +96,31 @@ for (const cfg of configs) {
   document.getElementById('cards')!.appendChild(card);
 }
 renderToggles();
+const input = (id: string) => document.getElementById(id) as HTMLInputElement;
+const speed = input('speed');
+speed.addEventListener('change', () => setState('sensor.model_y_speed', String(Math.max(0, Number(speed.value) || 0))));
+const cameras = document.getElementById('cameras')!;
+window.addEventListener('origami-tesla-camera-changed', event => {
+  const detail = (event as CustomEvent).detail;
+  if (detail.instanceId !== 'primary') return;
+  cameras.replaceChildren(...['default', ...detail.presets].map((preset: string) => {
+    const button = document.createElement('button');
+    button.textContent = preset;
+    button.classList.toggle('on', preset === detail.preset);
+    button.onclick = () => window.dispatchEvent(new CustomEvent('origami-tesla-camera', {
+      cancelable: true, detail: { instanceId: 'primary', preset },
+    }));
+    return button;
+  }));
+});
+for (const dimension of ['width', 'height']) {
+  const el = input(dimension);
+  el.addEventListener('change', () => {
+    const card = cards[0];
+    const size = Number(el.value);
+    const value = Number.isFinite(size) && size > 0 ? `${size}px` : '';
+    if (dimension === 'width') card.style.width = value;
+    else card.style.setProperty('--origami-tesla-height', value);
+  });
+}
 (window as any).__mock = { setState, states, cards, hass: () => hass };

@@ -123,12 +123,19 @@ def _airflow_atlas(airflow: Any) -> str:
         )
     ):
         raise PackError("bad_manifest", "invalid airflow atlas or surfaces")
+    def rgb(tint: Any) -> bool:
+        return isinstance(tint, list) and len(tint) == 3 and all(
+            type(value) in (int, float) and 0 <= value <= 1 for value in tint
+        )
+
     tint = airflow.get("heating_tint")
-    if tint is not None and not (
-        isinstance(tint, list) and len(tint) == 3
-        and all(type(value) in (int, float) and 0 <= value <= 1 for value in tint)
-    ):
+    if tint is not None and not rgb(tint):
         raise PackError("bad_manifest", "invalid airflow heating tint")
+    climate = airflow.get("climate_tint")
+    if climate is not None and not (
+        isinstance(climate, dict) and rgb(climate.get("cool")) and rgb(climate.get("heat"))
+    ):
+        raise PackError("bad_manifest", "invalid climate airflow tints")
     roof = airflow.get("roof_materials", [])
     if not isinstance(roof, list) or not all(isinstance(key, str) and key for key in roof):
         raise PackError("bad_manifest", "invalid roof material references")

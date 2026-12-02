@@ -1,58 +1,143 @@
 import * as THREE from 'three';
 import type { EnvPreset, PackEnvironment } from '../pack';
 
-export function cameraPreset(env: PackEnvironment, configured?: string, override?: string): string | undefined {
-  const names = Object.keys(env.presets);
-  const find = (name?: string) => {
-    const normalized = name?.toLowerCase();
-    if (!normalized || normalized === 'default' || normalized === 'auto') return undefined;
-    return names.includes(name!) ? name : names.find(key => key.toLowerCase() === normalized);
-  };
-  return find(override) ?? find(configured) ?? find(env.fallback) ?? names[0];
+export function findCameraPreset(env: PackEnvironment, name?: string): string | undefined {
+  const key = name?.trim().toLowerCase();
+  if (!key || key === 'default' || key === 'auto') return undefined;
+  return Object.keys(env.presets).find(preset => preset.toLowerCase() === key);
 }
 
-/** Move around the car and retarget from the current pose on interruption. */
-export class CameraMotion {
-  readonly target = new THREE.Vector3();
-  private transition?: {
-    from: THREE.Spherical; to: THREE.Spherical;
-    fromTarget: THREE.Vector3; toTarget: THREE.Vector3; elapsed: number;
+export function cameraPreset(env: PackEnvironment, configured?: string, override?: string): string | undefined {
+  return findCameraPreset(env, override) ?? findCameraPreset(env, configured)
+    ?? findCameraPreset(env, env.fallback) ?? Object.keys(env.presets)[0];
+}
+
+export const CAMERA_TRANSITION = 0.75;
+
+export function cameraEase(progress: number): number {
+  const t = THREE.MathUtils.clamp(progress, 0, 1);
+  return t < 0.5 ? 8 * t ** 4 : 1 - (2 - 2 * t) ** 4 / 2;
+}
+
+interface CameraPose {
+  pivot: THREE.Vector3;
+  rotation: THREE.Quaternion;
+  offset: THREE.Vector3;
+  fov: number;
+  shift: THREE.Vector2;
+}
+
+const overhead = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
+
+/** Preserve the pivot and camera orientation. Fit with camera-space distance and lens shift. */
+export function frameCamera(preset: EnvPreset, fov: number, aspect: number, bounds: THREE.Box3, fill: number): CameraPose {
+  const { camera } = preset;
+  const angles = camera.pivot_deg.map(THREE.MathUtils.degToRad);
+  const rotation = new THREE.Quaternion().setFromEuler(new THREE.Euler(angles[0], angles[1], angles[2], 'YXZ')).multiply(overhead);
+  const pivot = new THREE.Vector3().fromArray(camera.target ?? [0, 0, 0]);
+  const offset = new THREE.Vector3().fromArray(camera.offset).applyQuaternion(overhead.clone().invert());
+  const vertical = camera.fov ?? fov;
+  const pose = { pivot, rotation, offset, fov: vertical, shift: new THREE.Vector2() };
+  if (bounds.isEmpty()) return pose;
+
+  const inverse = rotation.clone().invert();
+  const corners = [];
+  for (const x of [bounds.min.x, bounds.max.x]) {
+    for (const y of [bounds.min.y, bounds.max.y]) {
+      for (const z of [bounds.min.z, bounds.max.z]) {
+        corners.push(new THREE.Vector3(x, y, z).sub(pivot).applyQuaternion(inverse));
+      }
+    }
+  }
+
+  const tanY = Math.tan(THREE.MathUtils.degToRad(vertical) / 2);
+  const tanX = tanY * aspect;
+  const min = new THREE.Vector2(), max = new THREE.Vector2();
+  const sample = (distance: number) => {
+    min.set(Infinity, Infinity);
+    max.set(-Infinity, -Infinity);
+    for (const corner of corners) {
+      const depth = distance - corner.z;
+      const x = (corner.x - offset.x) / (depth * tanX);
+      const y = (corner.y - offset.y) / (depth * tanY);
+      min.x = Math.min(min.x, x); min.y = Math.min(min.y, y);
+      max.x = Math.max(max.x, x); max.y = Math.max(max.y, y);
+    }
   };
+  let close = Math.max(...corners.map(corner => corner.z)) + 0.2;
+  sample(Math.max(offset.z, close));
+  const center = new THREE.Vector2().addVectors(min, max).multiplyScalar(0.5).clampScalar(-0.12, 0.12);
+  if (camera.framing?.center) center.fromArray(camera.framing.center).clampScalar(-0.25, 0.25);
+  fill = THREE.MathUtils.clamp(camera.framing?.fill ?? fill, 0.4, 0.98);
+  let far = Math.max(offset.z, close + bounds.getSize(new THREE.Vector3()).length() / Math.min(tanX, tanY));
+  for (let i = 0; i < 20; i++) {
+    const distance = (close + far) / 2;
+    sample(distance);
+    if (max.x - min.x <= 2 * fill * (1 - Math.abs(center.x))
+      && max.y - min.y <= 2 * fill * (1 - Math.abs(center.y))) far = distance;
+    else close = distance;
+  }
+  sample(far);
+  offset.z = far;
+  pose.shift.copy(center).sub(min.add(max).multiplyScalar(0.5));
+  return pose;
+}
+
+/** Retarget from the current rendered pose, including during a resize or interrupted transition. */
+export class CameraMotion {
+  private pose: CameraPose = {
+    pivot: new THREE.Vector3(), rotation: new THREE.Quaternion(), offset: new THREE.Vector3(),
+    fov: 40, shift: new THREE.Vector2(),
+  };
+  private transition?: { from: CameraPose; to: CameraPose; elapsed: number; duration: number };
 
   constructor(private readonly camera: THREE.PerspectiveCamera) {}
 
-  moveTo(preset: EnvPreset, animate: boolean) {
-    const pivot = new THREE.Euler(...(preset.camera.pivot_deg.map(THREE.MathUtils.degToRad) as [number, number, number]), 'YXZ');
-    const target = new THREE.Vector3().fromArray(preset.camera.target || [0, 0.6, 0]);
-    const fit = 0.84 * Math.max(1, 1.5 / this.camera.aspect);
-    const offset = new THREE.Vector3().fromArray(preset.camera.offset).applyEuler(pivot).multiplyScalar(fit);
+  moveTo(pose: CameraPose, animate: boolean, duration = CAMERA_TRANSITION) {
     if (!animate) {
-      this.stop();
-      this.target.copy(target);
-      this.camera.position.copy(target).add(offset);
-      this.camera.lookAt(this.target);
+      this.transition = undefined;
+      this.applyPose(pose);
       return;
     }
-    const from = new THREE.Spherical().setFromVector3(this.camera.position.clone().sub(this.target));
-    const to = new THREE.Spherical().setFromVector3(offset);
-    const angle = to.theta - from.theta;
-    to.theta = from.theta + Math.atan2(Math.sin(angle), Math.cos(angle));
-    this.transition = { from, to, fromTarget: this.target.clone(), toTarget: target, elapsed: 0 };
+    const { pivot, rotation, offset, fov, shift } = this.pose;
+    this.transition = { from: { pivot: pivot.clone(), rotation: rotation.clone(), offset: offset.clone(),
+      fov, shift: shift.clone() }, to: pose, elapsed: 0, duration };
+    this.project();
   }
 
   update(dt: number): boolean {
-    const t = this.transition;
-    if (!t) return false;
-    t.elapsed += dt;
-    const progress = THREE.MathUtils.smoothstep(t.elapsed, 0, 0.45);
-    const lerp = (a: number, b: number) => THREE.MathUtils.lerp(a, b, progress);
-    this.target.lerpVectors(t.fromTarget, t.toTarget, progress);
-    this.camera.position.setFromSphericalCoords(
-      lerp(t.from.radius, t.to.radius), lerp(t.from.phi, t.to.phi), lerp(t.from.theta, t.to.theta),
-    ).add(this.target);
-    this.camera.lookAt(this.target);
-    if (progress === 1) this.stop();
-    return !!this.transition;
+    const motion = this.transition;
+    if (!motion) return false;
+    motion.elapsed += dt;
+    const t = cameraEase(motion.elapsed / motion.duration);
+    const { from, to } = motion;
+    this.pose.pivot.lerpVectors(from.pivot, to.pivot, t);
+    this.pose.rotation.slerpQuaternions(from.rotation, to.rotation, t);
+    this.pose.offset.lerpVectors(from.offset, to.offset, t);
+    this.pose.fov = THREE.MathUtils.lerp(from.fov, to.fov, t);
+    this.pose.shift.lerpVectors(from.shift, to.shift, t);
+    this.applyPose(this.pose);
+    if (t === 1) this.transition = undefined;
+    return t !== 1;
+  }
+
+  private applyPose({ pivot, rotation, offset, fov, shift }: CameraPose) {
+    this.pose.pivot.copy(pivot);
+    this.pose.rotation.copy(rotation);
+    this.pose.offset.copy(offset);
+    this.pose.fov = fov;
+    this.pose.shift.copy(shift);
+    this.camera.position.copy(offset).applyQuaternion(rotation).add(pivot);
+    this.camera.quaternion.copy(rotation);
+    this.project();
+  }
+
+  private project() {
+    this.camera.fov = this.pose.fov;
+    this.camera.updateProjectionMatrix();
+    this.camera.projectionMatrix.elements[8] -= this.pose.shift.x;
+    this.camera.projectionMatrix.elements[9] -= this.pose.shift.y;
+    this.camera.projectionMatrixInverse.copy(this.camera.projectionMatrix).invert();
   }
 
   stop() { this.transition = undefined; }

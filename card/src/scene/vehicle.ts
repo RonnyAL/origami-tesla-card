@@ -1,12 +1,14 @@
 import * as THREE from 'three';
 import { fetchJson, loadGltf, loadObj, yieldToBrowser } from './assets';
 import { CabinAirflow } from './airflow';
+import { CAMERA_TRANSITION, cameraEase } from './camera';
 import { MaterialFactory, type MaterialDesc } from './materials';
 import { resolveCable, resolveWheel, type CableDef, type LightGroup, type ModelDef, type PackManifest } from '../pack';
 import type { ChargingState } from '../types';
 
 /** `*.overrides.json` written by tesla-view-extractor for a Godot scene */
 export interface SceneOverrides {
+  root?: { name?: string; matrix?: number[] | null };
   nodes: Record<string, { parent?: string | null; type?: string; visible?: boolean; matrix?: number[]; mesh?: string; materials?: Record<string, string> }>;
   materials: Record<string, MaterialDesc>;
   materials_by_name?: Record<string, string>;
@@ -125,7 +127,6 @@ export class Vehicle {
   root!: THREE.Group;                 // GLTF scene
   glbRoot!: THREE.Object3D;           // GODOT_single_root node
   nodes: Record<string, THREE.Object3D> = {};
-  markers: Record<string, THREE.Object3D> = {};   // hotspot anchors by marker name (frunk, trunk, charge_port, lock, lights …)
   lights: Record<string, LightGroup>;
   anims: Record<string, AnimJson> = {};
   wheelName: string | null = null;
@@ -134,16 +135,23 @@ export class Vehicle {
   private wheelSpinners: { group: THREE.Group; axis: THREE.Vector3 }[] = [];
   private wheelSpin = 0;
   private spinTarget = 0;
+  private readonly animPosition = new THREE.Vector3();
+  private readonly animOtherPosition = new THREE.Vector3();
+  private readonly animRotation = new THREE.Quaternion();
+  private readonly animOtherRotation = new THREE.Quaternion();
   private airflow?: CabinAirflow;
   private airflowPending?: Promise<void>;
   private climateActive = false;
   private climateHeating = false;
+  private climateView = false;
   private vents: { parent: THREE.Object3D; matrix?: number[]; width: number; height: number }[] = [];
   private roof: { material: THREE.Material; opacity: number; transparent: boolean; depthWrite: boolean; visible: boolean }[] = [];
   private roofOpacity = 1;
   private roofFade?: { from: number; to: number; elapsed: number };
+  private bodyBounds = new THREE.Box3();
+  private closureBounds = new Map<string, THREE.Box3>();
+  framingRevision = 0;
   private disposed = false;
-  private flash?: { until: number; timer: any };
   cable?: { group: THREE.Group; flow: FlowMaterial; state: ChargingState };
   private cablePending?: Promise<void>;
   private cableDef: CableDef | null;
@@ -165,6 +173,10 @@ export class Vehicle {
     await yieldToBrowser();
     v.root = gltf.scene; v.glbRoot = v.root.children[0] || v.root;
     applyOverrides(v.root, ov, v.nodes, opts.factory);
+    if (ov.root?.matrix) {
+      new THREE.Matrix4().fromArray(ov.root.matrix).decompose(v.glbRoot.position, v.glbRoot.quaternion, v.glbRoot.scale);
+    }
+    if (ov.root?.name) v.nodes[ov.root.name] = v.glbRoot;
     createTscnNodes(ov, v.glbRoot, v.nodes);
     v.setVisible(def.show, true); v.setVisible(def.hide, false);
     const variant = (name: string) => { const vr = def.variants?.[name]; if (vr) { v.setVisible(vr.show, true); v.setVisible(vr.hide, false); } return !!vr; };
@@ -173,7 +185,6 @@ export class Vehicle {
     if (!variant(opts.plate === 'us' ? 'plate_us' : 'plate_eu')) { v.setVisible(['Plate_EU'], opts.plate !== 'us'); v.setVisible(['Plate_US'], opts.plate === 'us'); }
     if (opts.seats7) variant('seats_7');
     v.prepareClimate(ov);
-    v.buildMarkers();
     const parts = await Promise.allSettled([v.loadWheels(opts.wheels), v.loadBrakes(!!opts.performance), v.loadAnimations()]);
     const failure = parts.find(part => part.status === 'rejected');
     if (failure?.status === 'rejected') {
@@ -181,32 +192,56 @@ export class Vehicle {
       throw failure.reason;
     }
     for (const group of Object.values(v.lights)) { group.on.forEach(n => v.setVisible([n], false)); (group.off || []).forEach(n => v.setVisible([n], true)); }
+    v.root.updateMatrixWorld(true);
+    v.measureVisible(v.root, v.bodyBounds);
     return v;
   }
 
-  setVisible(names: string[], on: boolean) { for (const n of names) if (this.nodes[n]) this.nodes[n].visible = on; }
-
-  /** Marker nodes → anchors. The app's own tap targets (kind "marker") win over the root locators. */
-  private buildMarkers() {
-    const rank = (k: string) => k === 'marker' ? 0 : 1;
-    for (const m of [...(this.def.markers || [])].sort((a, b) => rank(a.kind) - rank(b.kind))) {
-      if (this.markers[m.name]) continue;
-      let o = this.nodes[m.node];
-      if (!o) {
-        o = new THREE.Object3D(); o.name = m.node; o.position.fromArray(m.position);
-        (m.parent && this.nodes[m.parent.split('/').pop()!]) || this.glbRoot;
-        ((m.parent && this.nodes[m.parent.split('/').pop()!]) || this.glbRoot).add(o);
-        this.nodes[m.node] = o;
-      }
-      this.markers[m.name] = o;
-    }
-    if (!this.markers.lights) {   // front light bar: derived from the body's bounding box (nose = −Z)
-      const box = new THREE.Box3().setFromObject(this.glbRoot);
-      const o = new THREE.Object3D(); o.name = 'LightsAnchor';
-      o.position.set(0, box.min.y + 0.45 * (box.max.y - box.min.y), box.min.z + 0.1);
-      this.glbRoot.add(o); this.nodes.LightsAnchor = o; this.markers.lights = o;
-    }
+  get framingBounds() {
+    const bounds = this.bodyBounds.clone();
+    for (const closure of this.closureBounds.values()) bounds.union(closure);
+    return bounds;
   }
+
+  private measureVisible(root: THREE.Object3D, bounds: THREE.Box3) {
+    const box = new THREE.Box3();
+    root.traverseVisible(object => {
+      const mesh = object as THREE.Mesh;
+      if (!mesh.isMesh || !mesh.geometry.attributes.position) return;
+      const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      if (materials.every(material => material.blending === THREE.AdditiveBlending)) return;
+      if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+      if (!mesh.geometry.boundingBox) return;
+      box.copy(mesh.geometry.boundingBox).applyMatrix4(mesh.matrixWorld);
+      // The contact shadow is a flat, blended plane. Its transparent margins are outside the vehicle's silhouette.
+      const flat = box.max.y - box.min.y < 0.02;
+      if (flat && materials.every(material => (material as THREE.MeshBasicMaterial).isMeshBasicMaterial
+        && material.transparent && !material.depthWrite)) return;
+      bounds.union(box);
+    });
+  }
+
+  private measureClosure(json: AnimJson) {
+    const nodes = new Set(json.tracks.map(track => this.nodes[track.nodePath.split('/').pop()!]).filter(Boolean));
+    const saved = Array.from(nodes, node => ({
+      node, position: node.position.clone(), rotation: node.quaternion.clone(), scale: node.scale.clone(),
+    }));
+    const bounds = new THREE.Box3();
+    for (const fraction of [0, 0.5, 1]) {
+      this.applyAnim(json, json.length * fraction);
+      for (const node of nodes) {
+        node.updateWorldMatrix(true, true);
+        this.measureVisible(node, bounds);
+      }
+    }
+    for (const { node, position, rotation, scale } of saved) {
+      node.position.copy(position); node.quaternion.copy(rotation); node.scale.copy(scale);
+    }
+    this.root.updateMatrixWorld(true);
+    return bounds;
+  }
+
+  setVisible(names: string[], on: boolean) { for (const n of names) if (this.nodes[n]) this.nodes[n].visible = on; }
 
   private async loadWheels(want?: string | null) {
     const pick = resolveWheel(this.manifest, this.def, want);
@@ -292,7 +327,7 @@ export class Vehicle {
     this.climateHeating = heating;
     if (this.airflow) {
       this.airflow.visible = active;
-      this.airflow.setHeating(heating);
+      this.airflow.setAppearance(heating, this.climateView);
     }
     const def = this.def.airflow;
     if (!active || !def || !this.vents.length || this.airflow || this.airflowPending) return;
@@ -300,11 +335,16 @@ export class Vehicle {
       if (this.disposed) { effect.dispose(); return; }
       for (const { parent, matrix, width, height } of this.vents) effect.addSurface(parent, matrix, width, height);
       effect.visible = this.climateActive;
-      effect.setHeating(this.climateHeating);
+      effect.setAppearance(this.climateHeating, this.climateView);
       this.airflow = effect;
       this.opts.onVisualChange?.();
     }).catch(error => console.warn('origami-tesla-card: could not load cabin airflow', error))
       .finally(() => { this.airflowPending = undefined; });
+  }
+
+  setClimateView(active: boolean) {
+    this.climateView = active;
+    this.airflow?.setAppearance(this.climateHeating, active);
   }
 
   setRoofCutaway(active: boolean, animate: boolean) {
@@ -342,14 +382,21 @@ export class Vehicle {
     for (const name of this.def.closures?.[channel] || []) {
       const json = this.anims[name]; if (!json) continue;
       const p = this.players[name] || (this.players[name] = { t: 0, dir: 0, json });
+      if (open && !this.closureBounds.has(name)) {
+        this.closureBounds.set(name, this.measureClosure(json));
+        this.framingRevision++;
+      }
       if (animate) p.dir = open ? 1 : -1;
-      else { p.t = open ? json.length : 0; p.dir = 0; this.applyAnim(json, p.t); }
+      else {
+        p.t = open ? json.length : 0; p.dir = 0; this.applyAnim(json, p.t);
+        if (!open && this.closureBounds.delete(name)) this.framingRevision++;
+      }
     }
   }
   hasClosure(channel: string) { return (this.def.closures?.[channel] || []).some(n => this.anims[n]); }
 
   private applyAnim(j: AnimJson, t: number) {
-    const P = new THREE.Vector3(), Q = new THREE.Quaternion(), P2 = new THREE.Vector3(), Q2 = new THREE.Quaternion();
+    const P = this.animPosition, Q = this.animRotation, P2 = this.animOtherPosition, Q2 = this.animOtherRotation;
     for (const tr of j.tracks) {
       const node = this.nodes[tr.nodePath.split('/').pop()!]; if (!node || !tr.keys.length) continue;
       const k = tr.keys; let a: AnimKey, b: AnimKey, f = 0;
@@ -368,26 +415,11 @@ export class Vehicle {
   }
   private applyLights() {
     const on = new Set<string>(), offHide = new Set<string>();
-    const flashing = this.flash && performance.now() < this.flash.until;
     for (const [name, g] of Object.entries(this.lights)) {
-      const active = this.lightState[name] || (flashing && (name === 'headlights' || name === 'drl'));
-      if (active) { g.on.forEach(n => on.add(n)); (g.off || []).forEach(n => offHide.add(n)); }
+      if (this.lightState[name]) { g.on.forEach(n => on.add(n)); (g.off || []).forEach(n => offHide.add(n)); }
     }
     for (const g of Object.values(this.lights)) { g.on.forEach(n => this.setVisible([n], on.has(n))); (g.off || []).forEach(n => this.setVisible([n], !offHide.has(n))); }
   }
-  /** VehicleManager.on_flash_headlights (timing from the pack's environment.flash) */
-  flashLights(count = 1, onChange?: () => void) {
-    if (this.flash) clearTimeout(this.flash.timer);
-    const dur = (this.manifest.environment?.flash?.duration_s ?? 1.5) * 1000, gap = (this.manifest.environment?.flash?.interval_s ?? 1) * 1000;
-    let i = 0;
-    const step = () => {
-      if (i++ >= count) { this.flash = undefined; this.applyLights(); onChange?.(); return; }
-      this.flash = { until: performance.now() + dur, timer: setTimeout(() => { this.applyLights(); onChange?.(); this.flash!.timer = setTimeout(step, gap); }, dur) };
-      this.applyLights(); onChange?.();
-    };
-    step();
-  }
-
   // ---------- charge cable ----------
   /** A pending cable load always applies the most recent plug and charging states. */
   setCable(plugged: boolean, state: ChargingState) {
@@ -443,29 +475,38 @@ export class Vehicle {
   update(dt: number): boolean {
     let busy = false;
     if (this.wheelSpinners.length && (this.wheelSpin || this.spinTarget)) {
-      this.wheelSpin = THREE.MathUtils.damp(this.wheelSpin, this.spinTarget, 9, dt);
+      const damping = 9;
+      const decay = Math.exp(-damping * dt);
+      const excess = this.wheelSpin - this.spinTarget;
+      this.wheelSpin = this.spinTarget + excess * decay;
       if (Math.abs(this.wheelSpin - this.spinTarget) < 0.02) this.wheelSpin = this.spinTarget;
-      for (const { group, axis } of this.wheelSpinners) group.rotateOnAxis(axis, this.wheelSpin * dt);
-      busy = this.wheelSpin !== 0;
+      const angle = this.spinTarget * dt + excess * (1 - decay) / damping;
+      // Cap visible advance at low sampling rates to avoid spokes appearing to roll backwards.
+      const step = THREE.MathUtils.clamp(angle, -0.15, 0.15);
+      for (const { group, axis } of this.wheelSpinners) group.rotateOnAxis(axis, step);
+      busy = this.wheelSpin !== 0 || this.spinTarget !== 0;
     }
     if (this.airflow && this.climateActive) { this.airflow.update(dt); busy = true; }
     if (this.roofFade) {
       const fade = this.roofFade;
       fade.elapsed += dt;
-      const progress = THREE.MathUtils.smoothstep(fade.elapsed, 0, 0.75);
+      const progress = cameraEase(fade.elapsed / CAMERA_TRANSITION);
       this.applyRoofOpacity(THREE.MathUtils.lerp(fade.from, fade.to, progress));
       if (progress === 1) this.roofFade = undefined;
       else busy = true;
     }
-    for (const p of Object.values(this.players)) {
+    for (const name in this.players) {
+      const p = this.players[name];
       if (p.dir === 0) continue;
       p.t = THREE.MathUtils.clamp(p.t + dt * p.dir, 0, p.json.length); this.applyAnim(p.json, p.t);
-      if ((p.dir > 0 && p.t >= p.json.length) || (p.dir < 0 && p.t <= 0)) p.dir = 0; else busy = true;
+      if ((p.dir > 0 && p.t >= p.json.length) || (p.dir < 0 && p.t <= 0)) {
+        if (p.dir < 0 && this.closureBounds.delete(name)) this.framingRevision++;
+        p.dir = 0;
+      } else busy = true;
     }
     if (this.cable?.group.visible && (this.cable.state === 'charging' || this.cable.state === 'stopped')) {
       const u = this.cable.flow.flow; u.uTime.value = (u.uTime.value + dt) % u.uPulseFreq.value; busy = true;
     }
-    if (this.flash) busy = true;
     return busy;
   }
 
@@ -477,7 +518,6 @@ export class Vehicle {
 
   dispose() {
     this.disposed = true;
-    if (this.flash) clearTimeout(this.flash.timer);
     this.airflow?.dispose();
     this.cable?.flow.dispose();
     if (this.root) this.disposeGeometry(this.root);
