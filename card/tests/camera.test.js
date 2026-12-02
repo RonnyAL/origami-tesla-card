@@ -54,3 +54,16 @@ test('portrait climate targets the visible section width and fits a height-limit
     else assert.ok(Math.abs(Math.abs(point.y) - 0.98) < 0.001);
   }
 });
+
+test('pack bindings resolve authored GLB names containing spaces', async () => {
+  const { applyOverrides } = await server.ssrLoadModule('/src/scene/vehicle.ts');
+  const scene = new THREE.Group();
+  const lamp = new THREE.Object3D();
+  lamp.name = 'Sample_Lamp';
+  lamp.userData.name = 'Sample Lamp';
+  scene.add(lamp);
+  const nodes = Object.create(null);
+  applyOverrides(scene, { nodes: { 'Sample Lamp': { visible: false } }, materials: {} }, nodes, {});
+  assert.equal(nodes['Sample Lamp'], lamp);
+  assert.equal(lamp.visible, false);
+});

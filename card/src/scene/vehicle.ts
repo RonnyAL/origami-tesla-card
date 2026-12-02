@@ -21,7 +21,12 @@ const meshesOf = (o: THREE.Object3D): THREE.Mesh[] => (o as THREE.Mesh).isMesh ?
 
 /** Loads a Godot scene GLB and applies its overrides (transforms, visibility, per-surface materials). */
 export function applyOverrides(root: THREE.Object3D, ov: SceneOverrides, byName: Record<string, THREE.Object3D>, factory: MaterialFactory) {
-  root.traverse(o => { if (o.name) byName[o.name] = o; });
+  root.traverse(object => { if (object.name) byName[object.name] = object; });
+  root.traverse(object => {
+    // GLTFLoader preserves the authored name in userData when sanitizing it for animation bindings.
+    const authoredName = object.userData.name;
+    if (typeof authoredName === 'string' && authoredName) byName[authoredName] = object;
+  });
   const pos = new THREE.Vector3(), quat = new THREE.Quaternion(), scl = new THREE.Vector3();
   const overridden = new Set<THREE.Mesh>();
   for (const [name, n] of Object.entries(ov.nodes)) {

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.1
+
+- Resolve the original GLB node names in asset packs so mesh bindings containing spaces render correctly. This restores the Model Y Juniper reverse lamp.
+
 ## 0.5.0
 
 - Fill portrait climate panels using projected body sections and keep camera transitions running during parent resizing.
