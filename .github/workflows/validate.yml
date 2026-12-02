@@ -40,6 +40,8 @@ jobs:
           cache-dependency-path: card/package-lock.json
       - run: npm ci
         working-directory: card
+      - run: npm test
+        working-directory: card
       - run: npm run typecheck
         working-directory: card
       - run: npm run build

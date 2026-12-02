@@ -4,6 +4,20 @@
 # confirmation path are exercised.
 
 input_boolean:
+  tesla_high_beams: { name: "Dummy: High beams" }
+  tesla_hazards: { name: "Dummy: Hazard lights" }
+  tesla_brake_lights: { name: "Dummy: Brake lights" }
+  tesla_brake_pedal: { name: "Dummy: Brake pedal" }
+  tesla_parking_lights: { name: "Dummy: Parking / tail lights" }
+  tesla_reverse_lights: { name: "Dummy: Reverse lights" }
+  tesla_front_defrost: { name: "Dummy: Front windshield defroster" }
+  tesla_rear_defrost: { name: "Dummy: Rear defroster" }
+  tesla_seat_auto_fl: { name: "Dummy: Front left automatic seat climate" }
+  tesla_seat_auto_fr: { name: "Dummy: Front right automatic seat climate" }
+  tesla_steering_auto: { name: "Dummy: Automatic steering wheel heat" }
+  tesla_preconditioning: { name: "Dummy: Preconditioning" }
+  tesla_defrost_preconditioning: { name: "Dummy: Defrost for preconditioning" }
+  tesla_wiper_heat: { name: "Dummy: Wiper heater" }
   tesla_climate:      { name: "Dummy: climate on", icon: mdi:fan }
   tesla_frunk:        { name: "Dummy: frunk open",           icon: mdi:car-lifted-pickup }
   tesla_trunk:        { name: "Dummy: trunk open",           icon: mdi:car-back }
@@ -22,6 +36,7 @@ input_boolean:
   tesla_drl:          { name: "Dummy: daytime running lights", icon: mdi:car-light-dimmed }
 
 input_select:
+  tesla_turn_signal: { name: "Dummy: Turn signal", options: ["off", left, right, both] }
   tesla_gear:
     name: "Dummy: gear"
     options: [p, d, r]
@@ -34,6 +49,17 @@ input_select:
     initial: disconnected
 
 input_number:
+  tesla_seat_heat_fl: { name: "Dummy: Front left seat heat", min: 0, max: 3, step: 1 }
+  tesla_seat_heat_fr: { name: "Dummy: Front right seat heat", min: 0, max: 3, step: 1 }
+  tesla_seat_heat_rl: { name: "Dummy: Rear left seat heat", min: 0, max: 3, step: 1 }
+  tesla_seat_heat_rc: { name: "Dummy: Rear center seat heat", min: 0, max: 3, step: 1 }
+  tesla_seat_heat_rr: { name: "Dummy: Rear right seat heat", min: 0, max: 3, step: 1 }
+  tesla_seat_vent_fl: { name: "Dummy: Front left seat ventilation", min: 0, max: 3, step: 1 }
+  tesla_seat_vent_fr: { name: "Dummy: Front right seat ventilation", min: 0, max: 3, step: 1 }
+  tesla_steering_heat: { name: "Dummy: Steering wheel heat", min: 0, max: 3, step: 1 }
+  tesla_fan_speed: { name: "Dummy: Cabin fan speed", min: 0, max: 7, step: 1 }
+  tesla_fan_status: { name: "Dummy: Cabin fan setting", min: 0, max: 7, step: 1 }
+  tesla_right_temperature: { name: "Dummy: Right temperature request", min: 15, max: 32, step: 0.5, unit_of_measurement: "°C" }
   tesla_speed:
     name: "Dummy: vehicle speed"
     min: 0

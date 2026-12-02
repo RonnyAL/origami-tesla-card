@@ -19,8 +19,7 @@ stay outside the checkout and distribution packages.
 - Compare the renderer on physical Android companion devices and real driving telemetry.
 - Continue calibrating material and lighting differences against private native references. Retain the current pack lighting
   as the fallback for existing installations.
-- Add pack-driven windshield effects when extraction can provide the front and rear defrost masks. Those effects have
-  separate geometry, timing and telemetry from cabin airflow.
+- Coordinate the optional windshield masks and seat ventilation capabilities with the extractor so they can be included in future private packs.
 - Move remaining inherited plate, material-name and capability fallbacks into the pack format.
 - Keep the upstream license and attribution in the source and release. Publish only the reviewed Origami Tesla history,
   excluding the inherited upstream development history that contains vehicle demo media.

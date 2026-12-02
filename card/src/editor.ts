@@ -1,3 +1,4 @@
+import { VISUAL_CHANNELS, VISUAL_SIGNALS } from './ha/visual-signals';
 import { LitElement, html } from 'lit';
 import { ASSETS_ROOT, INDEX_REV } from './scene/assets';
 import { PackLoader, type PackIndex, type PackManifest } from './pack';
@@ -5,7 +6,7 @@ import { CHANNELS } from './ha/channels';
 import type { CardConfig, ChannelId, HomeAssistant } from './types';
 
 /** Domains offered by the entity picker of each channel (any entity can still be set in YAML). */
-const CHANNEL_DOMAINS: Record<ChannelId, string[]> = {
+const CHANNEL_DOMAINS: Partial<Record<ChannelId, string[]>> = {
   frunk: ['cover', 'binary_sensor', 'input_boolean', 'switch'],
   trunk: ['cover', 'binary_sensor', 'input_boolean', 'switch'],
   charge_port: ['cover', 'binary_sensor', 'input_boolean', 'switch'],
@@ -25,9 +26,18 @@ const CHANNEL_DOMAINS: Record<ChannelId, string[]> = {
   camera_preset: ['select', 'input_select', 'sensor'],
 };
 
+for (const ch of VISUAL_CHANNELS) {
+  CHANNEL_DOMAINS[ch] = VISUAL_SIGNALS[ch][1] === 'binary_sensor'
+    ? ['binary_sensor', 'sensor', 'input_boolean', 'switch', 'light']
+    : ['sensor', 'select', 'input_select', 'number', 'input_number'];
+}
+
 const LABELS: Record<string, string> = {
+  ...Object.fromEntries(VISUAL_CHANNELS.map(ch => [ch, VISUAL_SIGNALS[ch][0]])),
+  infer_drive_lights: 'Infer low and parking lights from driving', infer_brake_lights: 'Infer brake lights from brake pedal',
   device_id: 'Tesla Fleet device', model: 'Model', trim: 'Trim', paint: 'Paint', wheels: 'Wheels', plate: 'Plate', seats: 'Seats', cable: 'Charge cable',
   camera: 'Initial camera', aspect_ratio: 'Aspect ratio', height: 'Viewport height', rhd: 'Right-hand drive',
+  interactive: 'Allow camera inspection', inspection_timeout: 'Restore camera after inactivity',
   instance_id: 'Card instance ID', camera_animations: 'Animate camera and cutaway',
   frunk: 'Frunk', trunk: 'Trunk', charge_port: 'Charge port door', lock: 'Lock',
   door_fl: 'Front left door', door_fr: 'Front right door', door_rl: 'Rear left door', door_rr: 'Rear right door',
@@ -45,7 +55,7 @@ const HELPERS: Record<string, string> = {
   charge_port: 'Cover or on/off entity for charge port position.',
   lock: 'Lock or on/off entity for the lock state.',
   charging: 'Tesla Fleet charging state sensor (charging, complete, stopped, …) or any on/off entity',
-  charge_cable: 'on = cable plugged in',
+  charge_cable: 'Physical plug connection or connector type. A connected cable stays visible while charging is paused.',
   flash_lights: 'Legacy flash-lights mapping.',
   headlights: 'no Tesla Fleet equivalent – e.g. a BLE binary sensor',
   drl: 'no Tesla Fleet equivalent',
@@ -107,7 +117,11 @@ export class OrigamiTeslaCardEditor extends LitElement {
       { name: 'instance_id', selector: { text: {} } },
       { name: 'aspect_ratio', selector: { text: {} } },
       { name: 'height', selector: { number: { min: 1, mode: 'box', unit_of_measurement: 'px' } } },
+      { name: 'interactive', selector: { boolean: {} } },
+      { name: 'inspection_timeout', selector: { number: { min: 0.25, max: 60, step: 0.25, mode: 'box', unit_of_measurement: 's' } } },
       { name: 'camera_animations', selector: { boolean: {} } },
+      { name: 'infer_drive_lights', selector: { boolean: {} } },
+      { name: 'infer_brake_lights', selector: { boolean: {} } },
     ];
     return [
       { name: 'device_id', selector: { device: { filter: { integration: 'tesla_fleet' } } } },
@@ -121,6 +135,7 @@ export class OrigamiTeslaCardEditor extends LitElement {
           { type: 'grid', name: '', schema: group(['window_fl', 'window_fr', 'window_rl', 'window_rr']) },
           ...group(['charge_cable', 'charging', 'headlights', 'drl', 'flash_lights']),
           { type: 'grid', name: '', schema: group(['driving', 'speed', 'climate', 'camera_preset']) },
+          { type: 'grid', name: '', schema: group(VISUAL_CHANNELS) },
         ] },
     ];
   }
@@ -152,7 +167,7 @@ export class OrigamiTeslaCardEditor extends LitElement {
     const noPack = this.index !== undefined && !pick;
     const defaults = {
       trim: 'premium', plate: 'eu', seats: '5', cable: 'auto', camera: 'parked',
-      aspect_ratio: '2:1', camera_animations: true, model: undefined, wheels: undefined,
+      aspect_ratio: '2:1', camera_animations: true, interactive: true, inspection_timeout: 3, model: undefined, wheels: undefined,
     };
     if (pick) { defaults.model = pick.id; defaults.wheels = pick.entry.default_wheel; }
     const data = { ...defaults, ...this.config, seats: String((this.config as any).seats ?? 5), entities: { ...(this.config.entities || {}) } };

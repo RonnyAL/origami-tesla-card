@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.0
+
+- Fill portrait climate panels using projected body sections and keep camera transitions running during parent resizing.
+- Add drag, pinch and wheel inspection with a configurable return timer and browser-local camera request priority.
+- Render plug connection independently from charging power, recognize additional cable states and prefer the matching EU geometry.
+- Discover same-vehicle Fleet Telemetry signals and show available high beams, indicators, hazards, reverse and optional inferred brake lamps.
+- Show independent windshield defrost, seat heat, supported ventilation and steering heat. Optional private pack additions provide the original windshield masks.
+- Preserve format-1 packs and existing camera and Home Assistant integration configuration.
+
 ## 0.4.0
 
 - Use authored camera orientation, apply imported vehicle-root transforms, and fit the view to the vehicle and viewport.

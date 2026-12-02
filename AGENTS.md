@@ -44,7 +44,7 @@ for the current scope and planned renderer work.
   current visual pose when interrupting transitions. Preserve the current gamma-space pack look during renderer
   refactors. Use Home Assistant theme tokens for feedback, and keep scene lighting pack-driven.
 - User mappings override Tesla Fleet discovery for every channel. Preserve YAML `states:` overrides.
-  Rendering stays display-only. Keep frontend camera control independent of telemetry and any explicitly mapped development entity.
+  Inspection may move the browser-local camera. Vehicle controls stay outside the renderer. Keep frontend camera control independent of telemetry and any explicitly mapped development entity.
 
 ## Where changes belong
 
@@ -65,7 +65,7 @@ For additional vehicles, prefer manifest support over model-specific rendering c
 ## Build and verify
 
 Run `npm --prefix card run typecheck`, `npm --prefix card run build`, `python3 -m compileall -q custom_components tools dev-hass/setup.py`
-and `python3 tools/release.py check`. The current repository has no unit test suite. Exercise the mock harness and built
+and `python3 tools/release.py check`. Run `npm --prefix card test` for renderer regressions. Exercise the mock harness and built
 smoke page in a browser with both target packs from outside the checkout. Use only an isolated Home Assistant instance
 for end-to-end upload, Repairs and editor checks.
 

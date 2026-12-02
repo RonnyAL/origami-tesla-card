@@ -1,3 +1,4 @@
+import { VISUAL_CHANNELS, VISUAL_SIGNALS } from '../src/ha/visual-signals';
 // Minimal fake `hass` for developing the card without Home Assistant.
 import '../src/origami-tesla-card';
 
@@ -16,6 +17,7 @@ const ENT: Record<string, { state: string; key: string; attributes?: any }> = {
   'binary_sensor.model_y_rear_driver_window':   { state: 'off', key: 'vehicle_state_rd_window' },
   'binary_sensor.model_y_rear_passenger_window': { state: 'off', key: 'vehicle_state_rp_window' },
   'binary_sensor.model_y_charge_cable': { state: 'off', key: 'charge_state_conn_charge_cable' },
+  'sensor.dev_connector_type':        { state: '<invalid>', key: '' },
   'sensor.model_y_charging':          { state: 'disconnected', key: 'charge_state_charging_state' },
   'sensor.model_y_shift_state':       { state: 'p', key: 'drive_state_shift_state' },
   'sensor.model_y_speed':             { state: '0', key: 'drive_state_speed', attributes: { unit_of_measurement: 'km/h' } },
@@ -26,12 +28,26 @@ const ENT: Record<string, { state: string; key: string; attributes?: any }> = {
 };
 const CYCLES: Record<string, string[]> = {
   cover: ['closed', 'open'], lock: ['locked', 'unlocked'], binary_sensor: ['off', 'on'],
-  'sensor.model_y_charging': ['disconnected', 'charging', 'complete', 'stopped'],
+  'binary_sensor.model_y_charge_cable': ['off', 'on', 'unavailable'],
+  'sensor.dev_connector_type': ['<invalid>', 'IEC', 'CCS', 'connected', 'unavailable'],
+  'sensor.model_y_charging': ['disconnected', 'starting', 'charging', 'complete', 'stopped', 'no_power', 'scheduled', 'paused', 'idle'],
   'sensor.model_y_shift_state': ['p', 'd', 'r', 'n'],
   'sensor.model_y_speed': ['0', '15', '60', 'unavailable'],
   'climate.model_y_climate': ['off', 'cool', 'heat'],
   'select.origami_tesla_camera': ['default', 'climate', 'drive', 'charging', 'top_down'],
 };
+
+const visualMappings: Record<string, string> = {};
+for (const channel of VISUAL_CHANNELS) {
+  const binary = channel === 'front_defrost' || VISUAL_SIGNALS[channel][1] === 'binary_sensor';
+  const domain = binary ? 'input_boolean' : channel === 'turn_signal' ? 'input_select' : 'input_number';
+  const id = domain + '.dev_' + channel;
+  visualMappings[channel] = id;
+  const cycle = binary ? ['off', 'on'] : channel === 'turn_signal' ? ['off', 'left', 'right', 'both']
+    : channel === 'right_temperature' ? ['unavailable', '19', '22'] : channel.startsWith('fan_') ? ['unavailable', '0', '2', '7'] : ['0', '1', '2', '3'];
+  ENT[id] = { state: cycle[0], key: '', attributes: channel === 'right_temperature' ? { unit_of_measurement: '°C' } : {} };
+  CYCLES[id] = cycle;
+}
 
 const states: Record<string, any> = {};
 const now = () => new Date().toISOString();
@@ -84,10 +100,16 @@ function renderToggles() {
 const params = new URLSearchParams(location.search);
 const look: any = {};
 for (const k of ['model', 'paint', 'wheels', 'trim', 'plate', 'camera', 'seats', 'cable', 'aspect_ratio', 'height']) if (params.get(k)) look[k] = params.get(k);
+if (!params.has('direct_lights')) {
+  delete visualMappings.brake_lights;
+  delete visualMappings.reverse_lights;
+}
 const configs: any[] = [
   { type: 'custom:origami-tesla-card', device_id: DEVICE, instance_id: 'primary',
-    entities: { headlights: 'binary_sensor.ble_headlights' }, ...look },
+    infer_brake_lights: true,
+    entities: { ...visualMappings, headlights: 'binary_sensor.ble_headlights' }, ...look },
 ];
+if (params.has('connector_sensor')) configs[0].entities.charge_cable = 'sensor.dev_connector_type';
 if (params.get('second')) configs.push({ ...configs[0], instance_id: 'secondary', model: params.get('second'), camera: 'top_down' });
 fetch((window as any).ORIGAMI_TESLA_ASSET_BASE + 'index.json', { cache: 'no-store' }).then(r => { if (!r.ok) throw 0; }).catch(() => { document.getElementById('hint')!.style.display = 'block'; });
 for (const cfg of configs) {

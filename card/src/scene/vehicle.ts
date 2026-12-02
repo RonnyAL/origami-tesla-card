@@ -1,3 +1,4 @@
+import { CabinComfort } from './comfort';
 import * as THREE from 'three';
 import { fetchJson, loadGltf, loadObj, yieldToBrowser } from './assets';
 import { CabinAirflow } from './airflow';
@@ -44,7 +45,7 @@ export function applyOverrides(root: THREE.Object3D, ov: SceneOverrides, byName:
 
 /** Nodes that exist only in the .tscn (the app's Marker hotspots, Spatials group, corner Position3Ds…) are not in the
  *  GLB: create them with their .tscn transform under the right parent so they can be used as 3D anchors. */
-export function createTscnNodes(ov: SceneOverrides, glbRoot: THREE.Object3D, byName: Record<string, THREE.Object3D>) {
+export function createTscnNodes(ov: SceneOverrides, glbRoot: THREE.Object3D, byName: Record<string, THREE.Object3D>, requiredAnchors = new Set<string>()) {
   const ensure = (name: string): THREE.Object3D | null => {
     if (byName[name]) return byName[name];
     const v = ov.nodes[name]; if (!v) return null;
@@ -53,7 +54,7 @@ export function createTscnNodes(ov: SceneOverrides, glbRoot: THREE.Object3D, byN
     if (v.matrix) new THREE.Matrix4().fromArray(v.matrix).decompose(o.position, o.quaternion, o.scale);
     parent.add(o); byName[name] = o; return o;
   };
-  for (const [name, v] of Object.entries(ov.nodes)) if (!byName[name] && v.matrix && /^(Spatial|Position3D)$/.test(v.type || '')) ensure(name);
+  for (const [name, v] of Object.entries(ov.nodes)) if (!byName[name] && (v.matrix || requiredAnchors.has(name)) && /^(Spatial|Position3D)$/.test(v.type || '')) ensure(name);
 }
 
 /** Instantiates an .obj-based Godot scene (brakes, charge cable) from its overrides JSON. */
@@ -141,6 +142,10 @@ export class Vehicle {
   private readonly animOtherRotation = new THREE.Quaternion();
   private airflow?: CabinAirflow;
   private airflowPending?: Promise<void>;
+  comfort?: CabinComfort;
+  private fanStrength = 1;
+  private blinkTime = 0;
+  private blinkOn = true;
   private climateActive = false;
   private climateHeating = false;
   private climateView = false;
@@ -149,6 +154,7 @@ export class Vehicle {
   private roofOpacity = 1;
   private roofFade?: { from: number; to: number; elapsed: number };
   private bodyBounds = new THREE.Box3();
+  private climateSections: THREE.Box3[] = [];
   private closureBounds = new Map<string, THREE.Box3>();
   framingRevision = 0;
   private disposed = false;
@@ -177,7 +183,7 @@ export class Vehicle {
       new THREE.Matrix4().fromArray(ov.root.matrix).decompose(v.glbRoot.position, v.glbRoot.quaternion, v.glbRoot.scale);
     }
     if (ov.root?.name) v.nodes[ov.root.name] = v.glbRoot;
-    createTscnNodes(ov, v.glbRoot, v.nodes);
+    createTscnNodes(ov, v.glbRoot, v.nodes, new Set(def.markers?.map(marker => marker.node)));
     v.setVisible(def.show, true); v.setVisible(def.hide, false);
     const variant = (name: string) => { const vr = def.variants?.[name]; if (vr) { v.setVisible(vr.show, true); v.setVisible(vr.hide, false); } return !!vr; };
     if (opts.performance) variant('performance');
@@ -185,6 +191,7 @@ export class Vehicle {
     if (!variant(opts.plate === 'us' ? 'plate_us' : 'plate_eu')) { v.setVisible(['Plate_EU'], opts.plate !== 'us'); v.setVisible(['Plate_US'], opts.plate === 'us'); }
     if (opts.seats7) variant('seats_7');
     v.prepareClimate(ov);
+    v.comfort = new CabinComfort(def, ov, v.glbRoot, v.nodes, opts.base, opts.onVisualChange);
     const parts = await Promise.allSettled([v.loadWheels(opts.wheels), v.loadBrakes(!!opts.performance), v.loadAnimations()]);
     const failure = parts.find(part => part.status === 'rejected');
     if (failure?.status === 'rejected') {
@@ -194,7 +201,42 @@ export class Vehicle {
     for (const group of Object.values(v.lights)) { group.on.forEach(n => v.setVisible([n], false)); (group.off || []).forEach(n => v.setVisible([n], true)); }
     v.root.updateMatrixWorld(true);
     v.measureVisible(v.root, v.bodyBounds);
+    await v.measureClimateSections();
     return v;
+  }
+
+  get climateFramingBounds() {
+    return [...this.climateSections, ...this.closureBounds.values()];
+  }
+
+  // A single box places the bumper and mirrors at roof height. Thin horizontal sections
+  // bound the actual silhouette of a top-down perspective across different vehicle shapes.
+  private async measureClimateSections() {
+    const slices = Array.from({ length: 12 }, () => new THREE.Box3());
+    const meshes: THREE.Mesh[] = [];
+    this.root.traverseVisible(object => {
+      const mesh = object as THREE.Mesh;
+      if (!mesh.isMesh || !mesh.geometry.attributes.position) return;
+      const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      if (materials.some(material => material.visible && material.blending !== THREE.AdditiveBlending
+        && !(material.transparent && !material.depthWrite && (material as THREE.MeshBasicMaterial).isMeshBasicMaterial))) meshes.push(mesh);
+    });
+    const point = new THREE.Vector3();
+    const height = Math.max(0.01, this.bodyBounds.max.y - this.bodyBounds.min.y);
+    let deadline = performance.now() + 5;
+    for (const mesh of meshes) {
+      const vertices = mesh.geometry.attributes.position;
+      for (let i = 0; i < vertices.count; i++) {
+        point.fromBufferAttribute(vertices, i).applyMatrix4(mesh.matrixWorld);
+        const row = Math.floor((point.y - this.bodyBounds.min.y) / height * slices.length);
+        slices[THREE.MathUtils.clamp(row, 0, slices.length - 1)].expandByPoint(point);
+        if ((i & 511) === 0 && performance.now() >= deadline) {
+          await yieldToBrowser();
+          deadline = performance.now() + 5;
+        }
+      }
+    }
+    this.climateSections = slices.filter(slice => !slice.isEmpty());
   }
 
   get framingBounds() {
@@ -322,7 +364,8 @@ export class Vehicle {
     }));
   }
 
-  setClimate(active: boolean, heating = false) {
+  setClimate(active: boolean, heating = false, fanStrength = 1) {
+    this.fanStrength = fanStrength;
     this.climateActive = active;
     this.climateHeating = heating;
     if (this.airflow) {
@@ -344,6 +387,7 @@ export class Vehicle {
 
   setClimateView(active: boolean) {
     this.climateView = active;
+    this.comfort?.setView(active);
     this.airflow?.setAppearance(this.climateHeating, active);
   }
 
@@ -410,13 +454,18 @@ export class Vehicle {
 
   // ---------- lights ----------
   setLights(states: Record<string, boolean>) {
+    if (states.turn_l !== this.lightState.turn_l || states.turn_r !== this.lightState.turn_r) {
+      this.blinkTime = 0; this.blinkOn = true;
+    }
     Object.assign(this.lightState, states);
     this.applyLights();
   }
   private applyLights() {
     const on = new Set<string>(), offHide = new Set<string>();
     for (const [name, g] of Object.entries(this.lights)) {
-      if (this.lightState[name]) { g.on.forEach(n => on.add(n)); (g.off || []).forEach(n => offHide.add(n)); }
+      const lit = name === 'headlights' ? this.lightState.headlights || (!this.lights.high_beams && this.lightState.high_beams)
+        : this.lightState[name];
+      if (lit && (this.blinkOn || (name !== 'turn_l' && name !== 'turn_r'))) { g.on.forEach(n => on.add(n)); (g.off || []).forEach(n => offHide.add(n)); }
     }
     for (const g of Object.values(this.lights)) { g.on.forEach(n => this.setVisible([n], on.has(n))); (g.off || []).forEach(n => this.setVisible([n], !offHide.has(n))); }
   }
@@ -486,7 +535,14 @@ export class Vehicle {
       for (const { group, axis } of this.wheelSpinners) group.rotateOnAxis(axis, step);
       busy = this.wheelSpin !== 0 || this.spinTarget !== 0;
     }
-    if (this.airflow && this.climateActive) { this.airflow.update(dt); busy = true; }
+    if (this.airflow && this.climateActive) { this.airflow.update(dt * (0.45 + 0.55 * this.fanStrength)); busy = true; }
+    if (this.comfort?.advance(dt)) busy = true;
+    if ((this.lightState.turn_l && this.lights.turn_l?.on?.length) || (this.lightState.turn_r && this.lights.turn_r?.on?.length)) {
+      this.blinkTime = (this.blinkTime + dt) % 0.8;
+      const visible = this.blinkTime < 0.4;
+      if (visible !== this.blinkOn) { this.blinkOn = visible; this.applyLights(); }
+      busy = true;
+    }
     if (this.roofFade) {
       const fade = this.roofFade;
       fade.elapsed += dt;
@@ -519,6 +575,7 @@ export class Vehicle {
   dispose() {
     this.disposed = true;
     this.airflow?.dispose();
+    this.comfort?.dispose();
     this.cable?.flow.dispose();
     if (this.root) this.disposeGeometry(this.root);
   }

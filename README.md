@@ -53,7 +53,7 @@ Use a private installation or restrict external access to that route before impo
 ## Add the card
 
 Pick **Origami Tesla** in the card picker. The visual editor reads models, wheels, paint choices and camera presets
-from the installed packs. The card has a transparent, display-only viewport. Place dashboard controls alongside it.
+from the installed packs. The card has a transparent viewport. Drag to inspect the vehicle and pinch to zoom. Vehicle controls belong in the surrounding dashboard.
 
 ```yaml
 type: custom:origami-tesla-card
@@ -65,6 +65,8 @@ camera: parked
 instance_id: garage-y
 aspect_ratio: "2:1"
 camera_animations: true
+interactive: true
+inspection_timeout: 3
 ```
 
 The viewport follows its parent’s width. Set `height` in pixels to use a fixed height or set `aspect_ratio` to change
@@ -99,7 +101,9 @@ states:
 Use actual speed for wheel motion. The card handles km/h, mph, m/s and knots, reverses the wheels in reverse gear,
 and stops them in Park or at zero speed. If speed is unavailable, a mapped movement sensor can still drive the wheels.
 A gear reading by itself can only tell the card whether the car is in Drive or Reverse. Headlights can use their own
-entity. Daytime running lights follow motion unless explicitly mapped.
+entity. Unmapped low beams, daytime running lights and tail lights can optionally follow driving. [Climate and lighting mappings](docs/climate-lighting.md)
+
+[Charging cable configuration and state values](docs/charging.md)
 
 ### Camera and climate
 
@@ -112,7 +116,7 @@ The climate camera reveals pack-defined cabin cutaway materials. Packs with [bak
 also animate heating and cooling. Existing packs, including the original format-1 packs, still load after upgrading.
 Reimport an enhanced private pack to add the new airflow profile. An explicitly mapped camera entity still works.
 A card that previously relied on the automatic shared selector can explicitly map it under **Entities** or use
-the browser-local API. Older `interactive`, `hotspots`, `actions`, `transparent`, and `theme` options can be removed.
+the browser-local API. Set `interactive: false` for a fully gesture-transparent canvas. Older `hotspots`, `actions`, `transparent`, and `theme` options can be removed.
 
 ## Development
 
@@ -130,7 +134,7 @@ python3 tools/smoke-server.py    # http://127.0.0.1:8767/
 python3 tools/release.py check
 ```
 
-The mock harness can simulate speed, gear, HVAC, camera selection and viewport dimensions. Select the climate camera
+The mock harness can simulate cable states, lighting, HVAC, seat and steering levels, manual inspection, and viewport dimensions. Select the climate camera
 to exercise roof cutaway. Append `?second=model3_high` to load a second independently targeted card. Use the optional [throwaway Home Assistant](dev-hass/README.md) for the config and Repairs flows and the native editor.
 Production serves the built JavaScript and uploaded packs directly from Home Assistant. See [AGENTS.md](AGENTS.md)
 for repository rules and the [technical roadmap](docs/roadmap.md) for renderer and dashboard milestones.

@@ -31,6 +31,32 @@ views:
               driving: input_select.tesla_gear
               speed: input_number.tesla_speed
               climate: input_boolean.tesla_climate
+              high_beams: input_boolean.tesla_high_beams
+              turn_signal: input_select.tesla_turn_signal
+              hazards: input_boolean.tesla_hazards
+              brake_lights: input_boolean.tesla_brake_lights
+              brake_pedal: input_boolean.tesla_brake_pedal
+              parking_lights: input_boolean.tesla_parking_lights
+              reverse_lights: input_boolean.tesla_reverse_lights
+              front_defrost: input_boolean.tesla_front_defrost
+              rear_defrost: input_boolean.tesla_rear_defrost
+              seat_heat_fl: input_number.tesla_seat_heat_fl
+              seat_heat_fr: input_number.tesla_seat_heat_fr
+              seat_heat_rl: input_number.tesla_seat_heat_rl
+              seat_heat_rc: input_number.tesla_seat_heat_rc
+              seat_heat_rr: input_number.tesla_seat_heat_rr
+              seat_vent_fl: input_number.tesla_seat_vent_fl
+              seat_vent_fr: input_number.tesla_seat_vent_fr
+              seat_auto_fl: input_boolean.tesla_seat_auto_fl
+              seat_auto_fr: input_boolean.tesla_seat_auto_fr
+              steering_heat: input_number.tesla_steering_heat
+              steering_auto: input_boolean.tesla_steering_auto
+              fan_speed: input_number.tesla_fan_speed
+              fan_status: input_number.tesla_fan_status
+              right_temperature: input_number.tesla_right_temperature
+              preconditioning: input_boolean.tesla_preconditioning
+              defrost_preconditioning: input_boolean.tesla_defrost_preconditioning
+              wiper_heat: input_boolean.tesla_wiper_heat
               camera_preset: select.origami_tesla_camera
               headlights: binary_sensor.model_y_headlights
               drl: binary_sensor.model_y_daytime_running_lights
@@ -75,3 +101,32 @@ views:
               - binary_sensor.model_y_charge_cable
               - sensor.model_y_charging
               - button.model_y_flash_lights
+          - type: entities
+            title: Lighting and climate
+            entities:
+              - input_boolean.tesla_high_beams
+              - input_select.tesla_turn_signal
+              - input_boolean.tesla_hazards
+              - input_boolean.tesla_brake_lights
+              - input_boolean.tesla_brake_pedal
+              - input_boolean.tesla_parking_lights
+              - input_boolean.tesla_reverse_lights
+              - input_boolean.tesla_front_defrost
+              - input_boolean.tesla_rear_defrost
+              - input_number.tesla_seat_heat_fl
+              - input_number.tesla_seat_heat_fr
+              - input_number.tesla_seat_heat_rl
+              - input_number.tesla_seat_heat_rc
+              - input_number.tesla_seat_heat_rr
+              - input_number.tesla_seat_vent_fl
+              - input_number.tesla_seat_vent_fr
+              - input_boolean.tesla_seat_auto_fl
+              - input_boolean.tesla_seat_auto_fr
+              - input_number.tesla_steering_heat
+              - input_boolean.tesla_steering_auto
+              - input_number.tesla_fan_speed
+              - input_number.tesla_fan_status
+              - input_number.tesla_right_temperature
+              - input_boolean.tesla_preconditioning
+              - input_boolean.tesla_defrost_preconditioning
+              - input_boolean.tesla_wiper_heat

@@ -37,3 +37,21 @@ An optional `camera.target` sets the pivot origin and `camera.fov` overrides the
 `camera.framing.fill` sets the maximum silhouette span as a fraction of the viewport, and
 `camera.framing.center` sets its screen center in normalized camera coordinates. Positive Y is up.
 Older format-1 packs need no edits. Scene-root transforms are read from the existing override file.
+
+## Temporary inspection
+
+Inspection is enabled by default. Drag with the mouse or start a one-finger drag sideways to orbit.
+A vertical touch swipe can scroll the dashboard. Pinch to zoom, or click the vehicle once to focus it and then use
+the mouse wheel during inspection. Ctrl-wheel and trackpad pinch can zoom without first clicking. Escape restores the preset and
+returns the wheel to dashboard scrolling.
+
+Set `interactive: false` to let the dashboard receive gestures over the vehicle. The visual editor exposes this
+as **Allow camera inspection**. **Restore camera after inactivity** (`inspection_timeout`) accepts 0.25–60 seconds
+and defaults to 3. The countdown begins after the last pointer lifts or the last wheel event.
+An external preset request takes effect immediately, including when requesting the already selected preset.
+A selection query during inspection still reports the preset that the camera will return to.
+
+For an expanding climate panel, let the parent set `--origami-tesla-height` to its current height, for example
+`min(78dvh, 48rem)`, and animate this length in the surrounding component.
+The card observes its own viewport and updates the projection throughout the panel transition.
+In portrait, climate aims for about 88% vehicle width whenever the viewport can accommodate the full vehicle length.

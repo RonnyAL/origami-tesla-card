@@ -30,7 +30,7 @@ interface CameraPose {
 const overhead = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
 
 /** Preserve the pivot and camera orientation. Fit with camera-space distance and lens shift. */
-export function frameCamera(preset: EnvPreset, fov: number, aspect: number, bounds: THREE.Box3, fill: number): CameraPose {
+export function frameCamera(preset: EnvPreset, fov: number, aspect: number, bounds: THREE.Box3, fill: number, climateSections?: THREE.Box3[]): CameraPose {
   const { camera } = preset;
   const angles = camera.pivot_deg.map(THREE.MathUtils.degToRad);
   const rotation = new THREE.Quaternion().setFromEuler(new THREE.Euler(angles[0], angles[1], angles[2], 'YXZ')).multiply(overhead);
@@ -42,9 +42,9 @@ export function frameCamera(preset: EnvPreset, fov: number, aspect: number, boun
 
   const inverse = rotation.clone().invert();
   const corners = [];
-  for (const x of [bounds.min.x, bounds.max.x]) {
-    for (const y of [bounds.min.y, bounds.max.y]) {
-      for (const z of [bounds.min.z, bounds.max.z]) {
+  for (const box of climateSections?.length ? climateSections : [bounds]) {
+    for (const x of [box.min.x, box.max.x]) for (const y of [box.min.y, box.max.y]) {
+      for (const z of [box.min.z, box.max.z]) {
         corners.push(new THREE.Vector3(x, y, z).sub(pivot).applyQuaternion(inverse));
       }
     }
@@ -67,13 +67,16 @@ export function frameCamera(preset: EnvPreset, fov: number, aspect: number, boun
   let close = Math.max(...corners.map(corner => corner.z)) + 0.2;
   sample(Math.max(offset.z, close));
   const center = new THREE.Vector2().addVectors(min, max).multiplyScalar(0.5).clampScalar(-0.12, 0.12);
+  // Center the cabin and preserve a small bumper margin even when height limits the view.
+  if (climateSections) center.set(0, 0);
   if (camera.framing?.center) center.fromArray(camera.framing.center).clampScalar(-0.25, 0.25);
   fill = THREE.MathUtils.clamp(camera.framing?.fill ?? fill, 0.4, 0.98);
+  const widthFill = climateSections && aspect < 1 ? Math.min(0.89, fill) : fill;
   let far = Math.max(offset.z, close + bounds.getSize(new THREE.Vector3()).length() / Math.min(tanX, tanY));
   for (let i = 0; i < 20; i++) {
     const distance = (close + far) / 2;
     sample(distance);
-    if (max.x - min.x <= 2 * fill * (1 - Math.abs(center.x))
+    if (max.x - min.x <= 2 * widthFill * (1 - Math.abs(center.x))
       && max.y - min.y <= 2 * fill * (1 - Math.abs(center.y))) far = distance;
     else close = distance;
   }
@@ -103,6 +106,31 @@ export class CameraMotion {
     this.transition = { from: { pivot: pivot.clone(), rotation: rotation.clone(), offset: offset.clone(),
       fov, shift: shift.clone() }, to: pose, elapsed: 0, duration };
     this.project();
+  }
+
+  // ResizeObserver can fire on every frame of a panel expansion. Preserve the running
+  // clock and orientation path, and let the current layout supply the destination.
+  reframe(pose: CameraPose, inspecting: boolean) {
+    if (this.transition) this.transition.to = pose;
+    else if (!inspecting) this.applyPose(pose);
+    this.project();
+  }
+
+  private zoomBase = 1;
+  beginInspection() {
+    this.stop();
+    this.zoomBase = this.pose.offset.length();
+  }
+
+  inspect(dx: number, dy: number, scale: number) {
+    const { rotation, offset } = this.pose;
+    const yaw = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -dx);
+    const up = new THREE.Vector3(0, 0, 1).applyQuaternion(rotation).y;
+    const polar = Math.acos(THREE.MathUtils.clamp(up, -1, 1));
+    const pitch = THREE.MathUtils.clamp(polar + dy, 0, Math.PI * 0.49) - polar;
+    rotation.premultiply(yaw).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), pitch));
+    offset.setLength(THREE.MathUtils.clamp(offset.length() * scale, this.zoomBase * 0.62, this.zoomBase * 1.65));
+    this.applyPose(this.pose);
   }
 
   update(dt: number): boolean {

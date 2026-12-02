@@ -17,11 +17,13 @@ export interface PackIndex {
 export interface LightGroup { on: string[]; off?: string[] }
 export interface Marker { name: string; node: string; parent: string | null; position: number[]; kind: 'marker' | 'locator' | string }
 export interface Variant { show: string[]; hide: string[] }
-export interface AirflowDef {
+export interface OpacityAtlas {
   atlas: string;
   columns: number;
   rows: number;
   duration_s: number;
+}
+export interface AirflowDef extends OpacityAtlas {
   surfaces: { node: string; width: number; height: number }[];
   heating_tint?: [number, number, number];
   climate_tint?: { cool: [number, number, number]; heat: [number, number, number] };
@@ -36,6 +38,7 @@ export interface ModelDef {
   markers: Marker[]; brakes: Record<string, { front?: string; rear?: string }>; brakes_default?: string | null;
   wheel_family?: string | null; default_wheel?: string | null; warnings?: string[];
   airflow?: AirflowDef;
+  climate_effects?: { ventilated_front_seats?: boolean; front_defrost?: OpacityAtlas; rear_defrost?: OpacityAtlas };
 }
 export interface WheelDef {
   internal: string; family?: string; dir: string; scene?: string; kind: 'glb' | 'obj' | 'unsupported';
@@ -125,7 +128,10 @@ export function resolvePaint(manifest: PackManifest, want?: string | null): { na
 
 export function resolveCable(manifest: PackManifest, want: string | undefined, plate: 'eu' | 'us' | undefined): CableDef | null {
   const c = manifest.cables || {};
-  if (want && want !== 'auto' && c[want]) return c[want];
+  const requested = want?.trim().toLowerCase();
+  const match = Object.keys(c).find(key => key.toLowerCase() === requested);
+  if (match) return c[match];
+  if (plate !== 'us' && c.EU) return c.EU;
   if (plate === 'us' && c.US) return c.US;
   return c.CCS || c.EU || c.US || Object.values(c)[0] || null;
 }

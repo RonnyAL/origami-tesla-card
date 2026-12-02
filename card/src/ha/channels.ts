@@ -1,4 +1,5 @@
-import type { CardConfig, ChannelId, ChargingState, HassEntity, HomeAssistant } from '../types';
+import { SEAT_LEVELS, VISUAL_CHANNELS, VISUAL_SIGNALS } from './visual-signals';
+import type { CardConfig, ChannelId, ChargingState, HassEntity, HomeAssistant, VehicleState } from '../types';
 
 /**
  * Channels turn Home Assistant entities into vehicle state. Every channel can be mapped to any entity of any
@@ -8,7 +9,7 @@ import type { CardConfig, ChannelId, ChargingState, HassEntity, HomeAssistant } 
 export const CHANNELS: ChannelId[] = [
   'frunk', 'trunk', 'charge_port', 'lock', 'door_fl', 'door_fr', 'door_rl', 'door_rr',
   'window_fl', 'window_fr', 'window_rl', 'window_rr', 'charge_cable', 'charging', 'headlights', 'drl', 'flash_lights',
-  'driving', 'speed', 'climate', 'camera_preset',
+  'driving', 'speed', 'climate', 'camera_preset', ...VISUAL_CHANNELS,
 ];
 
 /** Tesla Fleet entity-registry translation_key (+ domain) → channel. Driver side = left for LHD cars. */
@@ -33,29 +34,51 @@ const DISCOVERY: { key: string; domain: string; channel: ChannelId; rhdChannel?:
   { key: 'flash_lights', domain: 'button', channel: 'flash_lights' },
 ];
 
-interface RegistryEntry { entity_id: string; device_id?: string | null; translation_key?: string | null; platform?: string; disabled_by?: string | null }
+for (const channel of SEAT_LEVELS) {
+  if (channel.startsWith('seat_vent')) continue;
+  const key = 'climate_state_' + VISUAL_SIGNALS[channel][2];
+  DISCOVERY.push({ channel, key, domain: 'select' });
+}
+
+interface RegistryEntry { entity_id: string; unique_id?: string; device_id?: string | null; translation_key?: string | null; platform?: string; disabled_by?: string | null }
 interface RegistryDevice { id: string; identifiers?: [string, string][] }
-type MotionEntities = Partial<Record<'speed' | 'driving', string>>;
+type Mappings = Partial<Record<ChannelId, string>>;
 
-/** Use Tesla Telemetry motion only when its vehicle identifier matches the selected Fleet device. */
-async function discoverTelemetryMotion(
-  hass: HomeAssistant, config: CardConfig, reg: RegistryEntry[],
-): Promise<MotionEntities> {
-  const entities: MotionEntities = {};
-  const channels = [['speed', 'vehicle_speed'], ['driving', 'gear']] as const;
-  const automatic = channels.filter(([channel]) => !config.entities?.[channel]);
-  const telemetry = reg.filter(e => e.platform === 'tesla_telemetry' && !e.disabled_by
-    && e.entity_id.startsWith('sensor.') && automatic.some(([, key]) => key === e.translation_key));
+/** Use enabled entities only on the Telemetry device with the selected Fleet vehicle's VIN. */
+async function discoverTelemetry(hass: HomeAssistant, config: CardConfig, reg: RegistryEntry[]): Promise<Mappings> {
+  const entities: Mappings = {};
+  const telemetry = reg.filter(e => e.platform === 'tesla_telemetry' && !e.disabled_by);
   if (!telemetry.length) return entities;
-
   const devices = await hass.callWS<RegistryDevice[]>({ type: 'config/device_registry/list' });
   const fleet = devices.find(d => d.id === config.device_id);
-  const vin = fleet?.identifiers?.find(([domain, id]) => domain === 'tesla_fleet' && /^[A-HJ-NPR-Z0-9]{17}$/i.test(id))?.[1];
+  const vin = fleet?.identifiers?.find(([domain, id]) => domain === 'tesla_fleet' && /^[A-HJ-NPR-Z0-9]{17}$/i.test(id))?.[1].toLowerCase();
   if (!vin) return entities;
   const matching = new Set(devices.filter(d => d.identifiers?.some(([domain, id]) =>
-    domain === 'tesla_telemetry' && id.toUpperCase() === vin.toUpperCase())).map(d => d.id));
-  for (const [channel, key] of automatic) {
-    const candidates = telemetry.filter(e => e.device_id && matching.has(e.device_id) && e.translation_key === key);
+    domain === 'tesla_telemetry' && id.toLowerCase() === vin)).map(d => d.id));
+
+  const signals: [ChannelId, string, string][] = [
+    ['speed', 'sensor', 'vehicle_speed'], ['driving', 'sensor', 'gear'],
+    ['frunk', 'binary_sensor', 'door_frunk'], ['trunk', 'binary_sensor', 'door_trunk'],
+    ...VISUAL_CHANNELS.map(channel => [channel, VISUAL_SIGNALS[channel][1], VISUAL_SIGNALS[channel][2]] as [ChannelId, string, string]),
+  ];
+  for (const axle of ['front', 'rear'] as const) {
+    for (const side of ['driver', 'passenger'] as const) {
+      const left = (side === 'driver') !== !!config.rhd;
+      const position = (axle === 'front' ? 'f' : 'r') + (left ? 'l' : 'r');
+      for (const kind of ['door', 'window']) signals.push([`${kind}_${position}` as ChannelId, 'binary_sensor', `${kind}_${axle}_${side}`]);
+    }
+  }
+  for (const [channel, domain, key] of signals) {
+    if (!key || config.entities?.[channel]) continue;
+    const genericSignal = key === 'steering_wheel_heat_level' ? 'hvac_steering_wheel_heat_level' : key;
+    const catalogId = vin + '_signal_' + genericSignal.replaceAll('_', '');
+    const candidates = telemetry.filter(e => {
+      if (!matching.has(e.device_id || '')) return false;
+      // Catalog additions in 0.15.x are sensors even when the protobuf field is boolean.
+      const unique = e.unique_id?.toLowerCase();
+      if (e.entity_id.startsWith('sensor.') && unique === catalogId) return true;
+      return e.entity_id.startsWith(domain + '.') && (unique === `${vin}_${key}_telemetry` || e.translation_key === key);
+    });
     if (candidates.length === 1) entities[channel] = candidates[0].entity_id;
   }
   return entities;
@@ -64,7 +87,7 @@ async function discoverTelemetryMotion(
 /** Resolve the entity for every channel: explicit `entities:` first, then the device's entity registry. */
 export async function resolveEntities(hass: HomeAssistant, config: CardConfig) {
   const entities: Partial<Record<ChannelId, string>> = {};
-  const motionFallback: MotionEntities = {};
+  const motionFallback: Mappings = {};
   let registryUnavailable = false;
   if (config.device_id) {
     try {
@@ -75,8 +98,8 @@ export async function resolveEntities(hass: HomeAssistant, config: CardConfig) {
         const d = DISCOVERY.find(x => x.key === e.translation_key && x.domain === domain);
         if (d) entities[config.rhd && d.rhdChannel ? d.rhdChannel : d.channel] = e.entity_id;
       }
-      const streamed = await discoverTelemetryMotion(hass, config, reg);
-      for (const channel of ['speed', 'driving'] as const) {
+      const streamed = await discoverTelemetry(hass, config, reg);
+      for (const channel of Object.keys(streamed) as ChannelId[]) {
         if (!streamed[channel]) continue;
         motionFallback[channel] = entities[channel];
         entities[channel] = streamed[channel];
@@ -103,6 +126,10 @@ export function readBool(entity: HassEntity | undefined, channel: ChannelId, con
   if (!s) return undefined;
   const custom = config.states?.[channel];
   if (custom?.on) return has(custom.on, s);
+  if (channel === 'front_defrost') {
+    const mode = s.replace(/^defrost_?mode_?state_?/, '').replaceAll('_', '');
+    if (['normal', 'max', 'autodefog'].includes(mode)) return true;
+  }
   const domain = entity.entity_id.split('.')[0];
   if (domain === 'cover') return s === 'open' || s === 'opening';
   if (domain === 'lock') return s === 'locked' || s === 'locking';
@@ -114,9 +141,9 @@ const SPEED_UNITS: Record<string, number> = { 'm/s': 1, 'mph': 0.44704, 'mi/h': 
 
 /** Measured motion takes priority. A mapped motion signal can stand in for an unavailable speed sensor. */
 export function readDriveSpeed(speed: HassEntity | undefined, gear: HassEntity | undefined, config: CardConfig): number {
-  const mode = availableState(gear);
+  const mode = gearName(gear);
   const custom = config.states?.driving;
-  const reverse = !!mode && has(custom?.reverse ?? ['r', 'reverse', 'reversing'], mode);
+  const reverse = isReverse(gear, config);
   const motion = !!mode && has(custom?.on ?? ['driving', 'moving', 'on', 'true', '1'], mode);
   if (!motion && !reverse && mode && ['p', 'park', 'parked'].includes(mode)) return 0;
   const measured = availableState(speed);
@@ -138,9 +165,84 @@ export function readCharging(entity: HassEntity | undefined, config: CardConfig)
     charging: custom?.charging || ['charging', 'starting'],
     complete: custom?.complete || ['complete'],
     stopped: custom?.stopped || ['stopped', 'no_power', 'nopower'],
+    waiting: custom?.waiting || ['paused', 'scheduled', 'connected', 'plugged_in'],
     disconnected: custom?.disconnected || ['disconnected', 'off'],
   };
   for (const [k, v] of Object.entries(table)) if (has(v, s)) return k as ChargingState;
   if (readBool(entity, 'charging', config)) return 'charging';
   return 'unknown';
+}
+
+/** Physical connection takes precedence even if the session still reports charging after unplugging. */
+export function readCableConnected(entity: HassEntity | undefined, charging: ChargingState, config: CardConfig): boolean {
+  const state = availableState(entity);
+  if (state) {
+    const custom = config.states?.charge_cable?.on;
+    if (custom) return has(custom, state);
+    const value = state.replace(/[\s-]+/g, '_');
+    if (['on', 'true', '1', 'open', 'connected', 'plugged', 'plugged_in', 'iec', 'sae', 'tesla',
+      'type_2', 'type2', 'ccs', 'ccs2', 'nacs', 'eu', 'us', 'gb', 'gb_ac', 'gb_dc'].includes(value)) return true;
+    if (['off', 'false', '0', 'closed', 'disconnected', 'unplugged', 'not_connected', 'none', '<invalid>'].includes(value)) return false;
+  }
+  return charging !== 'unknown' && charging !== 'disconnected';
+}
+
+/** A raw protobuf enum or the short state produced by the Telemetry integration. */
+function gearName(entity?: HassEntity) {
+  return availableState(entity)?.replace(/^shift_?state_?/, '');
+}
+
+function isReverse(entity: HassEntity | undefined, config: CardConfig) {
+  const state = availableState(entity);
+  if (!state) return false;
+  const custom = config.states?.driving?.reverse;
+  return custom ? has(custom, state) : ['r', 'reverse', 'reversing'].includes(gearName(entity) || '');
+}
+
+function turnSignal(entity: HassEntity | undefined, config: CardConfig): VehicleState['turn_signal'] {
+  const raw = availableState(entity);
+  if (!raw) return 'off';
+  const short = raw.replace(/^turn_?signal_?state_?/, '');
+  for (const direction of ['left', 'right', 'both'] as const) {
+    const states = config.states?.turn_signal?.[direction];
+    if (states ? has(states, raw) : short === direction) return direction;
+  }
+  return 'off';
+}
+
+function readLevel(entity: HassEntity | undefined, channel: typeof SEAT_LEVELS[number], cfg: CardConfig): number {
+  const s = availableState(entity);
+  if (!s) return 0;
+  const keys = ['off', 'low', 'medium', 'high'];
+  const index = keys.findIndex((key, i) => has(cfg.states?.[channel]?.[key] ?? [key, String(i)], s));
+  if (index >= 0) return index;
+  return readBool(entity, channel, cfg) ? 1 : 0;
+}
+
+/** Convert independent signals into display state. Explicit mappings also win when unavailable. */
+export function readVisualState(ent: (ch: ChannelId) => HassEntity | undefined, cfg: CardConfig,
+                               mappings: Mappings, speed: number): Partial<VehicleState> {
+  const bool = (ch: ChannelId) => readBool(ent(ch), ch, cfg);
+  const mode = gearName(ent('driving'));
+  const reverse = isReverse(ent('driving'), cfg);
+  const driving = reverse || ['d', 'drive', 'driving'].includes(mode || '') || Math.abs(speed) > 0;
+  const inferDrive = !!cfg.infer_drive_lights && driving;
+  const temperature = ent('right_temperature');
+  const temp = availableState(temperature);
+  const state: Partial<VehicleState> = {
+    drl: mappings.drl ? !!bool('drl') : inferDrive,
+    headlights: mappings.headlights ? !!bool('headlights') : inferDrive,
+    parking_lights: mappings.parking_lights ? !!bool('parking_lights') : inferDrive,
+    brake_lights: mappings.brake_lights ? !!bool('brake_lights') : !!cfg.infer_brake_lights && !!bool('brake_pedal'),
+    reverse_lights: mappings.reverse_lights ? !!bool('reverse_lights') : reverse || (!mode && speed < 0),
+    turn_signal: turnSignal(ent('turn_signal'), cfg),
+    right_temperature: temp && Number.isFinite(Number(temp)) ? temp + (temperature?.attributes.unit_of_measurement || '°') : '',
+  };
+  for (const ch of ['high_beams', 'hazards', 'front_defrost', 'rear_defrost', 'seat_auto_fl', 'seat_auto_fr',
+                    'steering_auto', 'preconditioning', 'defrost_preconditioning', 'wiper_heat'] as const) state[ch] = !!bool(ch);
+  for (const ch of SEAT_LEVELS) state[ch] = readLevel(ent(ch), ch, cfg);
+  const fan = [ent('fan_speed'), ent('fan_status')].find(e => Number.isFinite(Number(availableState(e))));
+  const value = Number(availableState(fan));
+  state.fan_strength = fan ? Math.max(0, Math.min(1, value / (fan.attributes.unit_of_measurement === '%' ? 100 : 7))) : 1;
+  return state;
 }

@@ -1,12 +1,14 @@
+import { COMFORT_CHANNELS, LIGHT_CHANNELS } from './ha/visual-signals';
 import { LitElement, html, css, type PropertyValues } from 'lit';
 import * as THREE from 'three';
 import { LightProbeGenerator } from 'three/examples/jsm/lights/LightProbeGenerator.js';
 import { ASSETS_ROOT, INDEX_REV, assetUrl, TextureCache, yieldToBrowser } from './scene/assets';
 import { CameraMotion, cameraPreset, findCameraPreset, frameCamera } from './scene/camera';
+import { CameraInspection } from './scene/inspection';
 import { MaterialFactory } from './scene/materials';
 import { Vehicle } from './scene/vehicle';
 import { PackLoader, resolvePaint, type PackEnvironment, type PackManifest } from './pack';
-import { availableState, readBool, readCharging, readDriveSpeed, resolveEntities } from './ha/channels';
+import { availableState, readBool, readCableConnected, readCharging, readDriveSpeed, readVisualState, resolveEntities } from './ha/channels';
 import type { CardConfig, ChannelId, HomeAssistant, VehicleState } from './types';
 import './editor';
 
@@ -50,6 +52,8 @@ export class OrigamiTeslaCard extends LitElement {
     .wrap { position: relative; width: 100%; height: var(--origami-tesla-height, var(--configured-height, auto));
             aspect-ratio: var(--origami-tesla-aspect-ratio, var(--configured-ratio, 2 / 1)); }
     canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; pointer-events: none; }
+    canvas.inspectable { pointer-events: auto; touch-action: pan-y; cursor: grab; }
+    canvas.inspectable:active { cursor: grabbing; }
     .msg { position: absolute; left: 12px; bottom: 10px; font: 12px var(--mdc-typography-font-family, system-ui); color: var(--secondary-text-color, #aaa); pointer-events: none; }
     .err { color: var(--error-color, #f66); }
     .nopack { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 24px; text-align: center;
@@ -65,7 +69,7 @@ export class OrigamiTeslaCard extends LitElement {
   private _hass!: HomeAssistant;
   private config!: CardConfig;
   private entities: Partial<Record<ChannelId, string>> = {};
-  private motionFallback: Partial<Record<'speed' | 'driving', string>> = {};
+  private motionFallback: Partial<Record<ChannelId, string>> = {};
   private appliedState?: Partial<VehicleState>;
   private mappingToken = 0;
   private retryMappingAt = Infinity;
@@ -87,6 +91,7 @@ export class OrigamiTeslaCard extends LitElement {
   private scene = new THREE.Scene();
   private camera = new THREE.PerspectiveCamera(40, 16 / 9, 0.05, 150);
   private cameraMotion = new CameraMotion(this.camera);
+  private inspection?: CameraInspection;
   private activePreset?: string;
   private localPreset?: string;
   private framingRevision = -1;
@@ -128,9 +133,11 @@ export class OrigamiTeslaCard extends LitElement {
 
   render() {
     const height = Number(this.config?.height);
+    const inspect = this.config?.interactive !== false;
     const style = `--configured-ratio:${viewportRatio(this.config?.aspect_ratio)};--configured-height:${Number.isFinite(height) && height > 0 ? `${height}px` : 'auto'}`;
     return html`<ha-card>
-      <div class="wrap" style=${style}><canvas aria-hidden="true"></canvas>
+      <div class="wrap" style=${style}><canvas class=${inspect ? 'inspectable' : ''} tabindex=${inspect ? 0 : -1}
+        aria-hidden=${String(!inspect)} aria-label="Inspect vehicle. Drag to orbit. Focus to zoom with the wheel. Escape to restore."></canvas>
       ${this.noPack ? html`<div class="nopack"><b>No asset pack installed</b>
         <span>Origami Tesla needs the 3D assets from your copy of the Tesla app. Build a pack with
           <a href="https://github.com/koenhendriks/tesla-view-extractor" target="_blank" rel="noopener">tesla-view-extractor</a> and upload it under
@@ -180,6 +187,8 @@ export class OrigamiTeslaCard extends LitElement {
     super.disconnectedCallback();
     this.intersecting = false;
     this.suspendFrames();
+    this.inspection?.dispose();
+    this.inspection = undefined;
     window.removeEventListener(CAMERA_REQUEST, this.onCameraRequest);
     document.removeEventListener('visibilitychange', this.onVisibility);
     this.ro?.disconnect();
@@ -203,8 +212,37 @@ export class OrigamiTeslaCard extends LitElement {
     document.addEventListener('visibilitychange', this.onVisibility);
     if (this.ro) this.ro.observe(this.renderRoot.querySelector('.wrap')!);
     this.io?.observe(this);
+    this.requestUpdate();
   }
-  protected updated(_: PropertyValues) { this.resize(); }
+  protected updated(_: PropertyValues) {
+    const canvas = this.renderRoot.querySelector('canvas')!;
+    if (this.config?.interactive !== false && !this.inspection) {
+      this.inspection = new CameraInspection(canvas, {
+        start: () => this.cameraMotion.beginInspection(),
+        move: (dx, dy, zoom) => {
+          if (!this.vehicle) return;
+          this.cameraMotion.inspect(dx, dy, zoom);
+          this.wake(0);
+        },
+        restore: () => this.restoreCamera(),
+        timeout: () => {
+          const seconds = Number(this.config.inspection_timeout ?? 3);
+          return (Number.isFinite(seconds) ? THREE.MathUtils.clamp(seconds, 0.25, 60) : 3) * 1000;
+        },
+      });
+    } else if (this.config?.interactive === false && this.inspection) {
+      const restore = this.inspection.active;
+      this.inspection.dispose();
+      this.inspection = undefined;
+      if (restore) this.restoreCamera();
+    }
+    this.resize();
+  }
+
+  private restoreCamera() {
+    this.framePreset(this.animateCamera);
+    this.wake(0);
+  }
 
   private resize() {
     const wrap = this.renderRoot.querySelector('.wrap') as HTMLElement | null; if (!wrap || !this.renderer) return;
@@ -212,7 +250,7 @@ export class OrigamiTeslaCard extends LitElement {
     if (!w || !h || (w === this.size.width && h === this.size.height)) return;
     this.size = { width: w, height: h };
     this.renderer.setSize(w, h, false); this.camera.aspect = w / h;
-    this.framePreset(this.animateCamera, 0.25);
+    this.framePreset(false, undefined, true);
     this.wake(100);
   }
 
@@ -238,7 +276,11 @@ export class OrigamiTeslaCard extends LitElement {
       const key = request.preset?.trim();
       if (key && key.toLowerCase() !== 'default' && this.manifest && !findCameraPreset(this.manifest.environment, key)) return;
       this.localPreset = key && key.toLowerCase() !== 'default' ? key : undefined;
+      const previous = this.activePreset;
+      const inspected = this.inspection?.active;
+      this.inspection?.cancel();
       this.syncPreset(true);
+      if (inspected && this.activePreset === previous) this.restoreCamera();
     }
     event.preventDefault();
     if (typeof request.respond === 'function') request.respond(this.cameraSelection());
@@ -258,6 +300,7 @@ export class OrigamiTeslaCard extends LitElement {
     const name = cameraPreset(env, this.config.camera, override);
     if (!name || name === this.activePreset) return;
     const motion = animate && !!this.activePreset && this.animateCamera;
+    this.inspection?.cancel();
     this.activePreset = name;
     this.framePreset(motion);
     this.vehicle?.setRoofCutaway(env.presets[name].roof_cutaway === true, motion);
@@ -269,12 +312,15 @@ export class OrigamiTeslaCard extends LitElement {
     }));
   }
 
-  private framePreset(animate: boolean, duration?: number) {
+  private framePreset(animate: boolean, duration?: number, resize = false) {
     if (!this.preset || !this.vehicle) return;
     const bounds = this.vehicle.framingBounds;
     this.framingRevision = this.vehicle.framingRevision;
     const fill = FRAME_FILL[this.activePreset!.toLowerCase()] ?? 0.91;
-    this.cameraMotion.moveTo(frameCamera(this.preset, this.manifest?.environment.fov || 40, this.camera.aspect, bounds, fill), animate, duration);
+    const sections = this.activePreset!.toLowerCase() === 'climate' ? this.vehicle.climateFramingBounds : undefined;
+    const pose = frameCamera(this.preset, this.manifest?.environment.fov || 40, this.camera.aspect, bounds, fill, sections);
+    if (resize || this.inspection?.active) this.cameraMotion.reframe(pose, !!this.inspection?.active);
+    else this.cameraMotion.moveTo(pose, animate, duration);
   }
 
   private applyLighting() {
@@ -424,22 +470,20 @@ export class OrigamiTeslaCard extends LitElement {
   /** raw entity-derived state */
   private readState(): Partial<VehicleState> {
     const s: Partial<VehicleState> = {}; const cfg = this.config, H = this._hass.states;
-    const ent = (ch: ChannelId) => this.entities[ch] ? H[this.entities[ch]!] : undefined;
+    const ent = (ch: ChannelId) => {
+      const primary = H[this.entities[ch] || ''];
+      const state = availableState(primary);
+      const valid = state !== undefined && (ch !== 'speed' || Number.isFinite(Number(state)));
+      const fallback = this.motionFallback[ch];
+      return valid || !fallback ? primary : H[fallback];
+    };
     for (const ch of [...CLOSURES, 'charge_port', 'lock', 'headlights', 'drl', 'climate'] as const) {
       const b = readBool(ent(ch), ch, cfg); if (b !== undefined) s[ch] = b;
     }
     s.charging = readCharging(ent('charging'), cfg);
-    s.charge_cable = readBool(ent('charge_cable'), 'charge_cable', cfg)
-      ?? (s.charging !== 'unknown' && s.charging !== 'disconnected');
-    const motion = (channel: 'speed' | 'driving') => {
-      const primary = ent(channel);
-      const fallback = this.motionFallback[channel];
-      const state = availableState(primary);
-      const valid = state !== undefined && (channel !== 'speed' || Number.isFinite(Number(state)));
-      return valid || !fallback ? primary : H[fallback];
-    };
-    s.speed = readDriveSpeed(motion('speed'), motion('driving'), cfg);
-    s.drl = this.entities.drl ? !!s.drl : !!s.speed;
+    s.charge_cable = readCableConnected(ent('charge_cable'), s.charging, cfg);
+    s.speed = readDriveSpeed(ent('speed'), ent('driving'), cfg);
+    Object.assign(s, readVisualState(ent, cfg, this.entities, s.speed));
     const climate = ent('climate');
     const hvacAction = climate?.attributes.hvac_action;
     s.climate_heating = !!s.climate && (hvacAction ? hvacAction === 'heating' : availableState(climate) === 'heat');
@@ -463,10 +507,16 @@ export class OrigamiTeslaCard extends LitElement {
     const portOpen = !!(s.charge_port || s.charge_cable);
     if (!previous || portOpen !== !!(previous.charge_port || previous.charge_cable)) v.setClosure('charge_port', portOpen, animate);
     if (changed('speed')) v.setDrive(s.speed || 0, animate);
-    if (changed('speed') || changed('headlights') || changed('drl')) {
-      v.setLights({ drl: !!s.drl, headlights: !!s.headlights, reverse: (s.speed || 0) < 0 });
+    if (LIGHT_CHANNELS.some(changed)) {
+      const turn = s.turn_signal;
+      v.setLights({ drl: !!s.drl, headlights: !!s.headlights, high_beams: !!s.high_beams,
+        parking: !!s.parking_lights, brake: !!s.brake_lights, reverse: !!s.reverse_lights,
+        turn_l: !!s.hazards || turn === 'left' || turn === 'both', turn_r: !!s.hazards || turn === 'right' || turn === 'both' });
     }
-    if (changed('climate') || changed('climate_heating')) v.setClimate(!!s.climate, !!s.climate_heating);
+    if (['climate', 'climate_heating', 'front_defrost', 'fan_strength'].some(key => changed(key as keyof VehicleState))) {
+      v.setClimate(!!s.climate && !s.front_defrost && s.fan_strength > 0, !!s.climate_heating, s.fan_strength);
+    }
+    if (COMFORT_CHANNELS.some(changed) || changed('front_defrost') || changed('rear_defrost')) v.comfort?.setState(s);
     this.wake(0);
   }
 
