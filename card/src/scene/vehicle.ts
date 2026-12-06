@@ -20,7 +20,7 @@ interface AnimJson { name: string; length: number; tracks: { nodePath: string; k
 const meshesOf = (o: THREE.Object3D): THREE.Mesh[] => (o as THREE.Mesh).isMesh ? [o as THREE.Mesh] : o.children.filter(c => (c as THREE.Mesh).isMesh) as THREE.Mesh[];
 
 /** Loads a Godot scene GLB and applies its overrides (transforms, visibility, per-surface materials). */
-export function applyOverrides(root: THREE.Object3D, ov: SceneOverrides, byName: Record<string, THREE.Object3D>, factory: MaterialFactory) {
+export function applyOverrides(root: THREE.Object3D, ov: SceneOverrides, byName: Record<string, THREE.Object3D>, factory: MaterialFactory, wheel = false) {
   root.traverse(object => { if (object.name) byName[object.name] = object; });
   root.traverse(object => {
     // GLTFLoader preserves the authored name in userData when sanitizing it for animation bindings.
@@ -37,14 +37,14 @@ export function applyOverrides(root: THREE.Object3D, ov: SceneOverrides, byName:
       const ms = meshesOf(o);
       for (const [slot, key] of Object.entries(n.materials)) {
         const mesh = ms[+slot]; if (!mesh) continue;
-        mesh.material = factory.build(ov.materials[key], key); mesh.renderOrder = (mesh.material as any).userData.renderPriority; overridden.add(mesh);
+        mesh.material = factory.build(ov.materials[key], key, wheel); mesh.renderOrder = (mesh.material as any).userData.renderPriority; overridden.add(mesh);
       }
     }
   }
   if (ov.materials_by_name) root.traverse(o => {      // importer materials for surfaces the .tscn leaves alone
     const mesh = o as THREE.Mesh; if (!mesh.isMesh || overridden.has(mesh)) return;
     const key = ov.materials_by_name![(mesh.material as THREE.Material).name]; if (!key) return;
-    mesh.material = factory.build(ov.materials[key], key); mesh.renderOrder = (mesh.material as any).userData.renderPriority;
+    mesh.material = factory.build(ov.materials[key], key, wheel); mesh.renderOrder = (mesh.material as any).userData.renderPriority;
   });
 }
 
@@ -62,6 +62,21 @@ export function createTscnNodes(ov: SceneOverrides, glbRoot: THREE.Object3D, byN
   for (const [name, v] of Object.entries(ov.nodes)) if (!byName[name] && (v.matrix || requiredAnchors.has(name)) && /^(Spatial|Position3D)$/.test(v.type || '')) ensure(name);
 }
 
+/** Match authored surface slots across OBJ objects and their per-material draw groups. */
+export function assignObjSurfaces(root: THREE.Object3D, slots: Record<string, string>,
+                                  materialFor: (key: string) => THREE.Material | undefined) {
+  let slot = 0;
+  root.traverse(object => {
+    const mesh = object as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    if (Array.isArray(mesh.material)) {
+      mesh.material = mesh.material.map(original => materialFor(slots[slot++]) ?? original);
+    } else {
+      mesh.material = materialFor(slots[slot++]) ?? mesh.material;
+    }
+  });
+}
+
 /** Instantiates an .obj-based Godot scene (brakes, charge cable) from its overrides JSON. */
 async function loadObjScene(ov: SceneOverrides, factory: MaterialFactory, base: string, materialFor?: (node: string, key: string, desc: MaterialDesc) => THREE.Material | undefined) {
   const root = new THREE.Group(); const byName: Record<string, THREE.Object3D> = {};
@@ -75,12 +90,11 @@ async function loadObjScene(ov: SceneOverrides, factory: MaterialFactory, base: 
     const parent = (!v.parent || v.parent === '.') ? root : byName[v.parent.split('/').pop()!] || root;
     const o = objects[index];
     o.name = name;
-    if (v.mesh) {
-      const meshes: THREE.Mesh[] = []; o.traverse(c => { if ((c as THREE.Mesh).isMesh) meshes.push(c as THREE.Mesh); });
-      for (const [slot, key] of Object.entries(v.materials || {})) {
-        const desc = ov.materials[key]; const mesh = meshes[+slot] || meshes[0]; if (!mesh) continue;
-        mesh.material = materialFor?.(name, key, desc) || factory.build(desc, key);
-      }
+    if (v.mesh && v.materials) {
+      assignObjSurfaces(o, v.materials, key => {
+        const desc = ov.materials[key];
+        return desc ? materialFor?.(name, key, desc) ?? factory.build(desc, key) : undefined;
+      });
     }
     if (v.matrix) new THREE.Matrix4().fromArray(v.matrix).decompose(o.position, o.quaternion, o.scale);
     if (v.visible !== undefined) o.visible = v.visible;
@@ -136,6 +150,7 @@ export class Vehicle {
   lights: Record<string, LightGroup>;
   anims: Record<string, AnimJson> = {};
   wheelName: string | null = null;
+  wheelAsset?: { internal: string; path?: string };
   private players: Record<string, Player> = {};
   private lightState: Record<string, boolean> = {};
   private wheelSpinners: { group: THREE.Group; axis: THREE.Vector3 }[] = [];
@@ -208,6 +223,10 @@ export class Vehicle {
     v.measureVisible(v.root, v.bodyBounds);
     await v.measureClimateSections();
     return v;
+  }
+
+  get inspectionCenter() {
+    return this.bodyBounds.getCenter(new THREE.Vector3());
   }
 
   get climateFramingBounds() {
@@ -293,7 +312,6 @@ export class Vehicle {
   private async loadWheels(want?: string | null) {
     const pick = resolveWheel(this.manifest, this.def, want);
     if (!pick) { console.warn('origami-tesla-card: asset pack has no usable wheel'); return; }
-    this.wheelName = pick.name;
     const w = pick.def;
     let scene: THREE.Object3D;
     if (w.kind === 'glb' && w.glb) {
@@ -301,15 +319,19 @@ export class Vehicle {
       scene = gltf.scene;
       if (ov) {
         const byName: Record<string, THREE.Object3D> = {};
-        applyOverrides(scene, ov, byName, this.factory);
+        applyOverrides(scene, ov, byName, this.factory, true);
         // the .tscn overrides the single mesh child by its Godot name; GDRE renames it in the GLB (e.g. GeminiDark → GeminiDark2)
         const mesh = scene.getObjectByProperty('isMesh', true) as THREE.Mesh | undefined;
         const slots = (Object.values(ov.nodes) as SceneOverrides['nodes'][string][]).find(n => n.materials)?.materials;
-        if (mesh && slots) { const ms = meshesOf(mesh.parent!.children.length > 1 ? mesh.parent! : mesh); for (const [slot, key] of Object.entries(slots)) if (ms[+slot] && ov.materials[key]) ms[+slot].material = this.factory.build(ov.materials[key], key); }
+        if (mesh && slots) { const ms = meshesOf(mesh.parent!.children.length > 1 ? mesh.parent! : mesh); for (const [slot, key] of Object.entries(slots)) if (ms[+slot] && ov.materials[key]) ms[+slot].material = this.factory.build(ov.materials[key], key, true); }
       }
     } else if (w.kind === 'obj' && w.overrides) {
-      scene = (await loadObjScene(await fetchJson<SceneOverrides>(w.overrides, this.base), this.factory, this.base)).root;
+      const overrides = await fetchJson<SceneOverrides>(w.overrides, this.base);
+      scene = (await loadObjScene(overrides, this.factory, this.base, (_, key, desc) =>
+        this.factory.build(desc, key, true))).root;
     } else return;
+    this.wheelName = pick.name;
+    this.wheelAsset = { internal: w.internal, path: w.glb ?? w.overrides ?? undefined };
     if (w.root_matrix) new THREE.Matrix4().fromArray(w.root_matrix).decompose(scene.position, scene.quaternion, scene.scale);
     const pivots = (this.def.pivots.wheels || []).map(name => this.nodes[name]);
     for (const [i, pivot] of pivots.entries()) {

@@ -67,3 +67,27 @@ test('pack bindings resolve authored GLB names containing spaces', async () => {
   assert.equal(nodes['Sample Lamp'], lamp);
   assert.equal(lamp.visible, false);
 });
+
+test('inspection rotates around the body center without changing the starting view', () => {
+  const camera = new THREE.PerspectiveCamera();
+  const motion = new CameraMotion(camera);
+  const preset = { pivot: new THREE.Vector3(0, 0, 0), rotation: new THREE.Quaternion(),
+    offset: new THREE.Vector3(1, 2, 8), fov: 40, shift: new THREE.Vector2(0.13, -0.15) };
+  motion.moveTo(preset, false);
+  const before = camera.position.clone();
+  const center = new THREE.Vector3(0, 0.75, 0.2);
+  motion.beginInspection(center);
+  assert.ok(before.distanceTo(camera.position) < 1e-6);
+  motion.inspect(Math.PI, 0, 1);
+  const mirrored = before.clone().sub(center).applyAxisAngle(new THREE.Vector3(0, 1, 0), -Math.PI).add(center);
+  assert.ok(mirrored.distanceTo(camera.position) < 1e-6);
+});
+
+test('automatic presets follow vehicle state and yield to explicit requests', async () => {
+  const { cameraPreset } = await server.ssrLoadModule('/src/scene/camera.ts');
+  const env = { presets: { parked: {}, drive: {}, drive_reverse: {}, charging: {}, climate: {} }, fallback: 'parked' };
+  assert.equal(cameraPreset(env, 'parked', undefined, { charge_cable: true }), 'parked');
+  assert.equal(cameraPreset(env, 'auto', undefined, { charge_cable: true }), 'charging');
+  assert.equal(cameraPreset(env, 'auto', undefined, { speed: -1 }), 'drive_reverse');
+  assert.equal(cameraPreset(env, 'auto', 'climate', { charge_cable: true }), 'climate');
+});

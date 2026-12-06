@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { EnvPreset, PackEnvironment } from '../pack';
+import type { VehicleState } from '../types';
 
 export function findCameraPreset(env: PackEnvironment, name?: string): string | undefined {
   const key = name?.trim().toLowerCase();
@@ -7,8 +8,11 @@ export function findCameraPreset(env: PackEnvironment, name?: string): string | 
   return Object.keys(env.presets).find(preset => preset.toLowerCase() === key);
 }
 
-export function cameraPreset(env: PackEnvironment, configured?: string, override?: string): string | undefined {
-  return findCameraPreset(env, override) ?? findCameraPreset(env, configured)
+export function cameraPreset(env: PackEnvironment, configured?: string, override?: string, state?: Partial<VehicleState>): string | undefined {
+  const auto = configured === 'auto'
+    ? state?.charge_cable ? 'charging' : state?.speed < 0 ? 'drive_reverse' : state?.speed > 0 ? 'drive' : 'parked'
+    : configured;
+  return findCameraPreset(env, override) ?? findCameraPreset(env, auto)
     ?? findCameraPreset(env, env.fallback) ?? Object.keys(env.presets)[0];
 }
 
@@ -117,18 +121,26 @@ export class CameraMotion {
   }
 
   private zoomBase = 1;
-  beginInspection() {
+  beginInspection(center = this.pose.pivot) {
     this.stop();
-    this.zoomBase = this.pose.offset.length();
+    const { pivot, offset, rotation } = this.pose;
+    offset.applyQuaternion(rotation).add(pivot).sub(center).applyQuaternion(rotation.clone().invert());
+    pivot.copy(center);
+    this.zoomBase = offset.length();
   }
 
   inspect(dx: number, dy: number, scale: number) {
     const { rotation, offset } = this.pose;
     const yaw = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -dx);
-    const up = new THREE.Vector3(0, 0, 1).applyQuaternion(rotation).y;
-    const polar = Math.acos(THREE.MathUtils.clamp(up, -1, 1));
+    rotation.premultiply(yaw);
+    const radial = offset.clone().normalize().applyQuaternion(rotation);
+    const polar = Math.acos(THREE.MathUtils.clamp(radial.y, -1, 1));
     const pitch = THREE.MathUtils.clamp(polar + dy, 0, Math.PI * 0.49) - polar;
-    rotation.premultiply(yaw).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), pitch));
+    if (dy) {
+      const right = new THREE.Vector3(radial.z, 0, -radial.x);
+      if (right.lengthSq() < 1e-8) right.set(1, 0, 0).applyQuaternion(rotation).setY(0);
+      rotation.premultiply(new THREE.Quaternion().setFromAxisAngle(right.normalize(), pitch));
+    }
     offset.setLength(THREE.MathUtils.clamp(offset.length() * scale, this.zoomBase * 0.62, this.zoomBase * 1.65));
     this.applyPose(this.pose);
   }

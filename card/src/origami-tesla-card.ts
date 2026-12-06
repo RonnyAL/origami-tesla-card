@@ -215,7 +215,7 @@ export class OrigamiTeslaCard extends LitElement {
     const canvas = this.renderRoot.querySelector('canvas')!;
     if (this.config?.interactive !== false && !this.inspection) {
       this.inspection = new CameraInspection(canvas, {
-        start: () => this.cameraMotion.beginInspection(),
+        start: () => this.cameraMotion.beginInspection(this.vehicle?.inspectionCenter),
         move: (dx, dy, zoom) => {
           if (!this.vehicle) return;
           this.cameraMotion.inspect(dx, dy, zoom);
@@ -294,7 +294,7 @@ export class OrigamiTeslaCard extends LitElement {
     const mapped = this.config.entities?.camera_preset;
     const entity = mapped ? this._hass?.states[mapped] : undefined;
     const override = findCameraPreset(env, this.localPreset) ?? availableState(entity);
-    const name = cameraPreset(env, this.config.camera, override);
+    const name = cameraPreset(env, this.config.camera, override, this.appliedState);
     if (!name || name === this.activePreset) return;
     const motion = animate && !!this.activePreset && this.animateCamera;
     this.inspection?.cancel();
@@ -449,6 +449,7 @@ export class OrigamiTeslaCard extends LitElement {
     this.entities = entities;
     this.motionFallback = motionFallback;
     this.syncState();
+    this.syncPreset(true);
     const mapped = Object.keys(this.entities).length;
     if (this.vehicle && !this.error) {
       this.message = mapped ? '' : this.config.device_id || this.config.entities ? 'No matching entities found' : '';

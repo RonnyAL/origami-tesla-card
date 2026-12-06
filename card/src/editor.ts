@@ -110,7 +110,7 @@ export class OrigamiTeslaCardEditor extends LitElement {
       if (entry.variants.includes('seats_7')) look.push({ name: 'seats', selector: sel([{ value: '5', label: '5' }, { value: '7', label: '7' }]) });
       if (m && Object.keys(m.cables || {}).length > 1) look.push({ name: 'cable', selector: plain(['auto', ...Object.keys(m.cables)]) });
       const cameras = Object.keys(m?.environment?.presets || { parked: 1, top_down: 1 });
-      look.push({ name: 'camera', selector: plain(cameras) });
+      look.push({ name: 'camera', selector: sel([{ value: 'auto', label: 'Follow vehicle state' }, ...cameras.map(camera => ({ value: camera, label: camera }))]) });
     }
     if (pick?.entry.variants.includes('rhd')) look.push({ name: 'rhd', selector: { boolean: {} } });
     const presentation = [

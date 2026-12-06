@@ -38,9 +38,17 @@ An optional `camera.target` sets the pivot origin and `camera.fov` overrides the
 `camera.framing.center` sets its screen center in normalized camera coordinates. Positive Y is up.
 Older format-1 packs need no edits. Scene-root transforms are read from the existing override file.
 
+## Optional state-following camera
+
+Set `camera: auto` or choose **Follow vehicle state** in the card editor. The card uses the pack’s
+charging preset when the cable is connected, the drive or reverse preset while moving, and the parked
+preset otherwise. If the pack lacks a matching preset, the card uses its fallback. A targeted browser
+request or mapped camera entity still has priority. A fixed preset such as `parked` stays selected
+when the car is plugged in.
+
 ## Temporary inspection
 
-Inspection is enabled by default. Drag with the mouse or start a one-finger drag sideways to orbit.
+Inspection is enabled by default. The orbit centers on the vehicle body and excludes the cable and moving closures. Drag with the mouse or start a one-finger drag sideways to orbit.
 A vertical touch swipe can scroll the dashboard. Pinch to zoom, or click the vehicle once to focus it and then use
 the mouse wheel during inspection. Ctrl-wheel and trackpad pinch can zoom without first clicking. Escape restores the preset and
 returns the wheel to dashboard scrolling.

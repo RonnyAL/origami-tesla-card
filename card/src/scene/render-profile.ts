@@ -46,6 +46,11 @@ export function configureOutput(renderer: THREE.WebGLRenderer, profile: Renderin
 export function studioPaintColor(albedo: string): THREE.Color {
   const color = new THREE.Color(albedo);
   const peak = Math.max(color.r, color.g, color.b);
-  if (peak) color.multiplyScalar(Math.min(8, 0.75 / peak));
+  if (peak) {
+    const chroma = 1 - Math.min(color.r, color.g, color.b) / peak;
+    const neutral = 1 - THREE.MathUtils.smoothstep(chroma, 0.1, 0.45);
+    const dark = 1 - THREE.MathUtils.smoothstep(peak, 0.025, 0.12);
+    color.multiplyScalar(Math.min(8, 0.75 / peak) * (1 - neutral * dark * 0.38));
+  }
   return color;
 }

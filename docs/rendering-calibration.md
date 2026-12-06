@@ -85,3 +85,24 @@ The short SwiftShader animation runs were roughly 3–5 FPS with variable startu
 single-card captures. These measurements describe this software-rendered test host. The sample is
 too small to establish a performance ranking, and the texture counts do not measure GPU bytes.
 Both profiles released their animation loop after the simulated movement and effects stopped.
+
+## Wheel and lens verification
+
+The development harness lists the requested wheel, resolved key, internal asset, and the first
+assembly’s material slots. **Show orbit pivot** marks the body center used during manual inspection.
+Use the `wheels` query parameter to compare wheel variants at the same camera pose.
+
+For the 2017–2023 Model 3 pack, `Pinwheel` selects the original 18-inch Aero cover, and
+`PinwheelRefresh` selects the refreshed cover. Use `PinwheelNoCap` for the exposed alloy with a cap kit.
+The pack has separate geometry for these configurations. Choose the variant based on the covers or
+cap kit fitted to the vehicle.
+
+In the 0.6.0 OBJ path, a mesh with two draw groups received the tyre material for both groups.
+The corrected loader binds each group to its authored material slot. The enhanced profile also
+adjusts the diffuse response of painted wheel faces and the color of the textured passive lenses.
+The lens material remains non-emissive. Telemetry still controls the separate illuminated meshes
+and ground projections. Dark, low-chroma paint has lower base radiance under the same studio lights.
+
+In matching 756 × 378 Chromium captures, the Model 3 front wheel crop rose from 9.6 to 21.6 on
+a 0–255 RGB mean, and the rear lens region went from zero to 170 red-dominant pixels with the
+lights off. These are comparison measurements from the local pack and pose, not reference colors.

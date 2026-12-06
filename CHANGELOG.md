@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.0
+
+- Preserve separate rim and tyre surface materials on multi-material OBJ wheels.
+- Refine wheel, passive lamp lens, and dark neutral paint response in the enhanced profile.
+- Orbit around the vehicle body and add an optional state-following camera preset.
+- Report the requested wheel, resolved asset, and orbit pivot in the development harness.
+
 ## 0.6.0
 
 - Use linear-light studio rendering by default, with soft HDR reflections, AgX tone mapping, and a separate automotive clearcoat.

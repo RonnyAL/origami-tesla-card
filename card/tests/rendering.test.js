@@ -59,3 +59,28 @@ test('studio calibration changes paint and ground contact in place', async () =>
   assert.equal(floor.toneMapped, false);
   factory.dispose();
 });
+
+test('OBJ groups retain separate rim and tyre materials', async () => {
+  const { assignObjSurfaces } = await server.ssrLoadModule('/src/scene/vehicle.ts');
+  const geometry = new THREE.BufferGeometry();
+  geometry.addGroup(0, 6, 0);
+  geometry.addGroup(6, 6, 1);
+  const rim = new THREE.MeshPhysicalMaterial();
+  const tyre = new THREE.MeshPhysicalMaterial();
+  const mesh = new THREE.Mesh(geometry, [new THREE.MeshBasicMaterial(), new THREE.MeshBasicMaterial()]);
+  assignObjSurfaces(mesh, { 0: 'rim', 1: 'tyre' }, key => key === 'rim' ? rim : tyre);
+  assert.deepEqual(mesh.material, [rim, tyre]);
+  assert.deepEqual(geometry.groups.map(group => group.materialIndex), [0, 1]);
+});
+
+test('passive lamp conversion retains the lens texture without emission', async () => {
+  const { MaterialFactory } = await server.ssrLoadModule('/src/scene/materials.ts');
+  const { studioDefaults } = await server.ssrLoadModule('/src/scene/render-profile.ts');
+  const map = new THREE.Texture();
+  const factory = new MaterialFactory({ texture: () => map }, { albedo: '#131416', metallic: 0.8, roughness: 0.05 }, false, studioDefaults);
+  const lens = factory.build({ kind: 'pbr', name: 'Lights_Global', albedo: [0.1, 0.1, 0.1],
+    albedo_texture: 'lens.png', metallic: 1, roughness: 1 }, 'lens');
+  assert.equal(lens.map, map);
+  assert.equal(lens.emissive.getHex(), 0);
+  assert.ok(lens.color.r > 0.1 && lens.metalness < 1);
+});

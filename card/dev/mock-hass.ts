@@ -2,6 +2,7 @@ import { VISUAL_CHANNELS, VISUAL_SIGNALS } from '../src/ha/visual-signals';
 // Minimal fake `hass` for developing the card without Home Assistant.
 import '../src/origami-tesla-card';
 import { setupCalibration } from './calibration';
+import * as THREE from 'three';
 
 const DEVICE = 'dev-model-y';
 const ENT: Record<string, { state: string; key: string; attributes?: any }> = {
@@ -134,9 +135,43 @@ renderToggles();
 const input = (id: string) => document.getElementById(id) as HTMLInputElement;
 const speed = input('speed');
 speed.addEventListener('change', () => setState('sensor.model_y_speed', String(Math.max(0, Number(speed.value) || 0))));
+const diagnostics = document.getElementById('diagnostics')!;
+const pivotToggle = document.getElementById('show-pivot') as HTMLInputElement;
+const pivotMarkers = new Map<any, THREE.Mesh>();
+function updateDiagnostics() {
+  diagnostics.textContent = cards.map(card => {
+    const vehicle = card.vehicle;
+    const wheel = vehicle?.wheelAsset;
+    const materials = new Set<string>();
+    vehicle?.wheelSpinners[0]?.group.traverse((object: THREE.Mesh) => {
+      if (object.isMesh) for (const material of [object.material].flat()) materials.add(material.name);
+    });
+    if (vehicle && pivotToggle.checked && !pivotMarkers.has(card)) {
+      const marker = new THREE.Mesh(new THREE.SphereGeometry(0.045, 12, 8),
+        new THREE.MeshBasicMaterial({ color: 0x00ffff, depthTest: false }));
+      marker.renderOrder = 99;
+      pivotMarkers.set(card, marker);
+      card.scene.add(marker);
+    }
+    const marker = pivotMarkers.get(card);
+    if (marker && vehicle) {
+      marker.position.copy(vehicle.inspectionCenter);
+      marker.visible = pivotToggle.checked;
+      card.wake(0);
+    }
+    return [
+      card.config.instance_id, `Camera: ${card.activePreset ?? 'loading'}`,
+      `Requested wheel: ${card.config.wheels ?? 'Pack default'}`,
+      `Resolved wheel: ${vehicle?.wheelName ?? 'loading'}`,
+      ...(wheel ? [`Asset: ${wheel.internal} · ${wheel.path}`, `Materials: ${[...materials].join(', ')}`] : []),
+    ].join('\n');
+  }).join('\n\n');
+}
+pivotToggle.onchange = updateDiagnostics;
 const cameras = document.getElementById('cameras')!;
 window.addEventListener('origami-tesla-camera-changed', event => {
   const detail = (event as CustomEvent).detail;
+  updateDiagnostics();
   if (detail.instanceId !== 'primary') return;
   cameras.replaceChildren(...['default', ...detail.presets].map((preset: string) => {
     const button = document.createElement('button');

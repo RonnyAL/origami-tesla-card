@@ -57,8 +57,9 @@ export class MaterialFactory {
     return this.gamma ? c : c.convertSRGBToLinear();
   }
 
-  build(desc: MaterialDesc, key: string): THREE.Material {
-    const cached = this.cache.get(key);
+  build(desc: MaterialDesc, key: string, wheel = false): THREE.Material {
+    const cacheKey = wheel && this.studio ? `wheel:${key}` : key;
+    const cached = this.cache.get(cacheKey);
     if (cached) return cached;
     const T = this.textures;
     const side = desc.cull_mode === 2 ? THREE.DoubleSide : desc.cull_mode === 1 ? THREE.BackSide : THREE.FrontSide;
@@ -120,11 +121,32 @@ export class MaterialFactory {
         }
         m = pm;
       }
+      if (this.studio && m instanceof THREE.MeshPhysicalMaterial && !P.emission_texture) {
+        const role = (P.name || base).replace(/\.[^.]+$/, '').replace(/[_ -]/g, '').toLowerCase();
+        if (P.albedo_texture && (role === 'lights' || role === 'lightsglobal')) {
+          // The pack already carries the passive red/clear lens color in the color map.
+          m.color.multiplyScalar(22);
+          m.metalness *= 0.38;
+          m.roughness = Math.max(0.35, m.roughness);
+        } else if (role === 'glasslights') {
+          // The lens cover transmits more of the textured parts behind it.
+          m.userData.lensTransmission = true;
+          m.roughness = Math.max(0.18, m.roughness);
+          m.specularIntensity *= 0.7;
+        } else if (wheel && m.metalness >= 0.5) {
+          // Painted wheel faces need diffuse response as well as reflected panels.
+          m.color.multiplyScalar(P.albedo_texture ? 3.1 : 3.3);
+          m.metalness *= P.albedo_texture ? 0.72 : 0.88;
+          if (m.aoMap) m.aoMapIntensity = 0.82;
+        } else if (role === 'reflector') {
+          m.color.multiplyScalar(3);
+        }
+      }
       const mm = m as THREE.MeshBasicMaterial | THREE.MeshPhysicalMaterial;
       if (P.albedo_texture) mm.map = T.texture(P.albedo_texture, { color: true });
       // Godot's flags_transparent with alpha 1 and no texture is only there so the app can fade the part: keep it opaque.
       if ((P.alpha ?? 1) < 1 || (P.transparent && P.albedo_texture)) {
-        mm.transparent = true; mm.opacity = P.alpha ?? 1; mm.depthWrite = P.depth_draw_mode === 3 || P.depth_draw_mode === 1;
+        mm.transparent = true; mm.opacity = (P.alpha ?? 1) * (m.userData.lensTransmission ? 0.62 : 1); mm.depthWrite = P.depth_draw_mode === 3 || P.depth_draw_mode === 1;
       }
       if (P.blend_mode === 1) { mm.blending = THREE.AdditiveBlending; mm.transparent = true; mm.depthWrite = false; }
     } else {
@@ -141,7 +163,7 @@ export class MaterialFactory {
     m.name = desc.name || key;
     m.userData.packMaterial = key;
     m.userData.renderPriority = desc.render_priority || 0;
-    this.cache.set(key, m);
+    this.cache.set(cacheKey, m);
     return m;
   }
 
