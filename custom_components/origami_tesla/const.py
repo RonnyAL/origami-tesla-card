@@ -1,7 +1,7 @@
 """Constants for the Origami Tesla integration."""
 
 DOMAIN = "origami_tesla"
-VERSION = "0.5.1"
+VERSION = "0.6.0"
 URL_BASE = "/origami_tesla"
 CARD_FILENAME = "origami-tesla-card.js"
 ASSETS_URL_BASE = "/origami_tesla_assets"

@@ -43,6 +43,7 @@ export interface CardConfig {
   seats?: 5 | 7;
   cable?: string;                 // auto | CCS | EU | US …
   rhd?: boolean;
+  rendering_profile?: 'legacy' | 'enhanced';
   theme?: 'auto' | 'dark' | 'light';
   camera?: string;                // initial preset from the pack
   instance_id?: string;           // unique browser-local camera event target

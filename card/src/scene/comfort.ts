@@ -26,7 +26,7 @@ export class CabinComfort {
   private disposed = false;
 
   constructor(private model: ModelDef, private overrides: SceneOverrides, private root: THREE.Object3D,
-              private nodes: Record<string, THREE.Object3D>, private base: string, private wake?: () => void) {}
+              private nodes: Record<string, THREE.Object3D>, private base: string, private wake?: () => void, private enhanced = false) {}
 
   setState(state: Partial<VehicleState>) {
     this.state = state;
@@ -58,7 +58,9 @@ export class CabinComfort {
     const packMaterial = this.overrides.materials[Object.values(node.materials || {})[0]];
     const rgb = packMaterial?.params?.color;
     const material = new THREE.MeshBasicMaterial({
-      color: Array.isArray(rgb) ? new THREE.Color().setRGB(rgb[0], rgb[1], rgb[2]) : 0xffffff,
+      color: Array.isArray(rgb) ? new THREE.Color().setRGB(rgb[0], rgb[1], rgb[2],
+        this.enhanced ? THREE.SRGBColorSpace : THREE.LinearSRGBColorSpace) : 0xffffff,
+      toneMapped: !this.enhanced,
       transparent: true, opacity: 0.28, depthWrite: false, side: THREE.DoubleSide,
     });
     const definition = this.model.climate_effects?.[kind];
@@ -180,6 +182,7 @@ export class CabinComfort {
       const mat = icon.sprite.material;
       mat.map?.dispose();
       mat.map = new THREE.CanvasTexture(canvas);
+      if (this.enhanced) { mat.map.colorSpace = THREE.SRGBColorSpace; mat.toneMapped = false; }
       mat.needsUpdate = true;
     }
   }

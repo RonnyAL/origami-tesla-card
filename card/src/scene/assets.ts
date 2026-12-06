@@ -88,7 +88,17 @@ export class TextureCache {
   private loader = new THREE.TextureLoader();
   private cache = new Map<string, THREE.Texture>();
   private disposed = false;
+  private anisotropy = 1;
   constructor(private gamma: boolean, readonly base: string = ASSETS_ROOT, private onLoad?: () => void) {}
+
+  setAnisotropy(value: number) {
+    if (this.anisotropy === value) return;
+    this.anisotropy = value;
+    for (const texture of this.cache.values()) {
+      texture.anisotropy = value;
+      if (texture.image) texture.needsUpdate = true;
+    }
+  }
 
   texture(rel: string, { color = false, channel = 0 } = {}): THREE.Texture {
     const k = `${rel}|${color}|${channel}`;
@@ -99,6 +109,7 @@ export class TextureCache {
     t.colorSpace = color && !this.gamma ? THREE.SRGBColorSpace : THREE.NoColorSpace;
     t.channel = channel;                              // 0 = TEXCOORD_0, 1 = TEXCOORD_1 (Godot "on_uv2")
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.anisotropy = this.anisotropy;
     this.cache.set(k, t);
     return t;
   }
@@ -139,6 +150,7 @@ export class TextureCache {
       tex.needsUpdate = true; this.onLoad?.();
     };
     img.src = assetUrl(rel, this.base);
+    tex.anisotropy = this.anisotropy;
     this.cache.set(k, tex);
     return tex;
   }

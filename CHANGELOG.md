@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.0
+
+- Use linear-light studio rendering by default, with soft HDR reflections, AgX tone mapping, and a separate automotive clearcoat.
+- Keep the legacy pack-lighting pipeline available through `rendering_profile: legacy`.
+- Add a synchronized development calibration view with live settings and JSON export.
+- Preserve pack compatibility, transparent backgrounds, and on-demand rendering.
+
 ## 0.5.1
 
 - Resolve the original GLB node names in asset packs so mesh bindings containing spaces render correctly. This restores the Model Y Juniper reverse lamp.

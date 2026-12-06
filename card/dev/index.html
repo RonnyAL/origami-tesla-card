@@ -16,6 +16,15 @@
   ha-card{display:block;background:#1c1c1c;border-radius:12px;box-shadow:0 2px 8px #0008}
   #simulation label{display:block;margin:4px 0}
   #simulation input{width:90px}
+  .calibrating #cards { display:flex; flex-direction:row; align-items:flex-start }
+  .calibrating #cards section { flex:1; min-width:0 }
+  .calibrating #cards h2 { font-size:14px; margin:0 0 8px }
+  .calibrating #cards origami-tesla-card { max-width:100% }
+  #calibration { border:0; padding:0; margin:0 0 12px }
+  #calibration legend { padding:0; font-weight:600; margin-bottom:6px }
+  #calibration label { display:grid; grid-template-columns:9em minmax(0,1fr); align-items:center; gap:4px; margin:4px 0 }
+  #calibration input { min-width:0; max-width:100%; box-sizing:border-box }
+  #calibration textarea { box-sizing:border-box; width:100%; resize:vertical }
   @media (max-width:700px) {
     body{grid-template-columns:1fr;grid-template-rows:minmax(220px,1fr) minmax(180px,42vh)}
     #panel{border-left:0;border-top:1px solid #2a2f3a}
@@ -33,6 +42,7 @@
     <label>Card height (px) <input id="height" inputmode="numeric" placeholder="Auto"></label>
     <div id="cameras" aria-label="Local camera presets"></div>
   </div>
+  <fieldset id="calibration" hidden><legend>Rendering calibration</legend></fieldset>
   <h3>Mock entities</h3><div id="toggles"></div>
   <h3>Service and registry log</h3><div id="log"></div>
 </div>

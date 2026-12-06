@@ -118,6 +118,11 @@ Reimport an enhanced private pack to add the new airflow profile. An explicitly 
 A card that previously relied on the automatic shared selector can explicitly map it under **Entities** or use
 the browser-local API. Set `interactive: false` for a fully gesture-transparent canvas. Older `hotspots`, `actions`, `transparent`, and `theme` options can be removed.
 
+### Rendering profile
+
+The enhanced studio renderer is the default. Set `rendering_profile: legacy` in the card YAML to use the
+previous lighting. Both profiles work with existing asset packs. [Rendering calibration](docs/rendering-calibration.md)
+
 ## Development
 
 The mock harness and built-bundle smoke server share a dedicated data directory outside the checkout. Set
@@ -129,10 +134,13 @@ npm --prefix card ci
 npm --prefix card run dev:assets -- "$PWD/../packs/tesla-view-pack-bayberry.zip"
 npm --prefix card run dev        # http://127.0.0.1:5174/dev/index.html
 npm --prefix card run typecheck
+npm --prefix card test
 npm --prefix card run build
 python3 tools/smoke-server.py    # http://127.0.0.1:8767/
 python3 tools/release.py check
 ```
+
+Use `?calibrate` for the side-by-side legacy and studio preview. [Rendering calibration](docs/rendering-calibration.md)
 
 The mock harness can simulate cable states, lighting, HVAC, seat and steering levels, manual inspection, and viewport dimensions. Select the climate camera
 to exercise roof cutaway. Append `?second=model3_high` to load a second independently targeted card. Use the optional [throwaway Home Assistant](dev-hass/README.md) for the config and Repairs flows and the native editor.

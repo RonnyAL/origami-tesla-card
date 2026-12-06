@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { TextureCache } from './assets';
+import { studioPaintColor, type StudioSettings } from './render-profile';
 
 /** Paint definition from paint-colors.json (what the Tesla app feeds its paint shader). */
 export interface Paint { albedo: string; metallic: number; roughness: number }
@@ -23,7 +24,29 @@ export interface MaterialDesc {
  */
 export class MaterialFactory {
   private cache = new Map<string, THREE.Material>();
-  constructor(public readonly textures: TextureCache, public paint: Paint, private gamma = true, private roughRoughness = 1.0) {}
+  private exteriorPaint = new Set<THREE.MeshPhysicalMaterial>();
+  private shadows = new Map<THREE.Material, number>();
+
+  constructor(public readonly textures: TextureCache, public paint: Paint, private gamma = true,
+              private studio?: Readonly<StudioSettings>) {}
+
+  get enhanced() { return !!this.studio; }
+
+  calibrate(settings: Readonly<StudioSettings>) {
+    this.studio = settings;
+    for (const material of this.exteriorPaint) this.applyStudioPaint(material, settings);
+    for (const [material, original] of this.shadows) material.opacity = original * settings.shadow;
+  }
+
+  private applyStudioPaint(material: THREE.MeshPhysicalMaterial, settings: Readonly<StudioSettings>) {
+    const hadCoat = material.clearcoat > 0;
+    material.color.copy(studioPaintColor(this.paint.albedo));
+    material.metalness = THREE.MathUtils.clamp(this.paint.metallic + settings.metallic - 0.7, 0, 1);
+    material.roughness = THREE.MathUtils.clamp(this.paint.roughness + settings.roughness - 0.05, 0.04, 1);
+    material.clearcoat = settings.clearcoat;
+    material.clearcoatRoughness = settings.coatRoughness;
+    if (hadCoat !== (material.clearcoat > 0)) material.needsUpdate = true;
+  }
 
   /** Godot colours are sRGB values; GLES2 uses them untransformed. */
   color(rgb: number[]) {
@@ -48,9 +71,16 @@ export class MaterialFactory {
       // Vehicle.gd gives paint_rough_material the same colour/metallic with roughness 1.0.
       const isPaint = desc.kind === 'car_paint';
       const pm = new THREE.MeshPhysicalMaterial({
-        color: this.paintColor(), metalness: this.paint.metallic, roughness: isPaint ? this.paint.roughness : this.roughRoughness,
-        clearcoat: isPaint && !this.gamma ? 1.0 : 0.0, clearcoatRoughness: 0.06, side,
+        color: this.paintColor(), metalness: this.paint.metallic, roughness: isPaint ? this.paint.roughness : 1.0,
+        clearcoat: isPaint && !this.gamma && !this.studio ? 1.0 : 0.0, clearcoatRoughness: 0.06, side,
       });
+      if (this.studio) {
+        pm.color.copy(studioPaintColor(this.paint.albedo));
+        if (isPaint) {
+          this.exteriorPaint.add(pm);
+          this.applyStudioPaint(pm, this.studio);
+        }
+      }
       const ao = desc.params?.ao || desc.ao_texture;
       if (ao) { pm.aoMap = T.packed(ao, 2, 0, 0); pm.aoMapIntensity = 1.0; }
       m = pm;
@@ -100,6 +130,14 @@ export class MaterialFactory {
     } else {
       m = new THREE.MeshStandardMaterial({ color: 0x222222, roughness: 0.6, metalness: 0.5 });   // binary_unsupported / missing / unknown shader: neutral dark metal
     }
+    if (this.studio) {
+      if (m instanceof THREE.MeshBasicMaterial || m.blending === THREE.AdditiveBlending) m.toneMapped = false;
+      if (m instanceof THREE.MeshBasicMaterial && m.transparent && m.blending === THREE.NormalBlending
+          && /shadow|ground[_ ]?plane/i.test(desc.name || key)) {
+        this.shadows.set(m, m.opacity);
+        m.opacity *= this.studio.shadow;
+      }
+    }
     m.name = desc.name || key;
     m.userData.packMaterial = key;
     m.userData.renderPriority = desc.render_priority || 0;
@@ -107,14 +145,10 @@ export class MaterialFactory {
     return m;
   }
 
-  /** Re-colour all paint materials (paint change at runtime). */
-  setPaint(paint: Paint) {
-    this.paint = paint;
-    for (const m of this.cache.values()) {
-      if (!(m instanceof THREE.MeshPhysicalMaterial) || !m.userData.isPaint) continue;
-    }
-    this.cache.clear();   // simplest: rebuild lazily on next applyOverrides
+  dispose() {
+    for (const material of this.cache.values()) material.dispose();
+    this.cache.clear();
+    this.exteriorPaint.clear();
+    this.shadows.clear();
   }
-
-  dispose() { for (const m of this.cache.values()) m.dispose(); this.cache.clear(); }
 }

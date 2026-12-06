@@ -1,27 +1,24 @@
 import { COMFORT_CHANNELS, LIGHT_CHANNELS } from './ha/visual-signals';
 import { LitElement, html, css, type PropertyValues } from 'lit';
 import * as THREE from 'three';
-import { LightProbeGenerator } from 'three/examples/jsm/lights/LightProbeGenerator.js';
-import { ASSETS_ROOT, INDEX_REV, assetUrl, TextureCache, yieldToBrowser } from './scene/assets';
+import { SceneLighting } from './scene/lighting';
+import { configureOutput, renderingProfile, studioDefaults, type RenderingProfile, type StudioSettings } from './scene/render-profile';
+import { ASSETS_ROOT, INDEX_REV, TextureCache, yieldToBrowser } from './scene/assets';
 import { CameraMotion, cameraPreset, findCameraPreset, frameCamera } from './scene/camera';
 import { CameraInspection } from './scene/inspection';
 import { MaterialFactory } from './scene/materials';
 import { Vehicle } from './scene/vehicle';
-import { PackLoader, resolvePaint, type PackEnvironment, type PackManifest } from './pack';
+import { PackLoader, resolvePaint, type PackManifest } from './pack';
 import { availableState, readBool, readCableConnected, readCharging, readDriveSpeed, readVisualState, resolveEntities } from './ha/channels';
 import type { CardConfig, ChannelId, HomeAssistant, VehicleState } from './types';
 import './editor';
 
 const DOCS_PACK_URL = 'https://github.com/koenhendriks/tesla-view-extractor/blob/main/docs/asset-pack-format.md';
 
-/*  Everything model-specific (node names, animations, lights, markers) and the app's lighting/camera presets come from
- *  the asset pack manifest; this file only holds behaviour. The app renders in Godot 3.2 GLES2 (gamma-space shading,
- *  no lamps, one studio panorama) – reproduced here with NoToneMapping + LinearSRGB output and raw textures.       */
-
 const DEFAULTS: Partial<CardConfig> = {
   trim: 'premium', plate: 'eu', seats: 5, cable: 'auto', camera: 'parked', aspect_ratio: '2:1',
 };
-const LOAD_KEYS: (keyof CardConfig)[] = ['model', 'trim', 'paint', 'wheels', 'plate', 'seats', 'cable', 'rhd'];
+const LOAD_KEYS: (keyof CardConfig)[] = ['model', 'trim', 'paint', 'wheels', 'plate', 'seats', 'cable', 'rhd', 'rendering_profile'];
 const CLOSURES = ['frunk', 'trunk', 'door_fl', 'door_fr', 'door_rl', 'door_rr', 'window_fl', 'window_fr', 'window_rl', 'window_rr'] as const;
 const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -82,9 +79,9 @@ export class OrigamiTeslaCard extends LitElement {
   private packRequest?: Promise<{ manifest: PackManifest; modelId: string; base: string } | null>;
   private manifest?: PackManifest;
   private base = ASSETS_ROOT;
-  private envBase?: string;
-  private environmentGeneration = 0;
-  private environmentTarget?: THREE.WebGLRenderTarget;
+  private lighting?: SceneLighting;
+  private profile: RenderingProfile = renderingProfile();
+  private studio: Readonly<StudioSettings> = studioDefaults;
 
   // three.js
   private renderer?: THREE.WebGLRenderer;
@@ -95,7 +92,6 @@ export class OrigamiTeslaCard extends LitElement {
   private activePreset?: string;
   private localPreset?: string;
   private framingRevision = -1;
-  private probe?: THREE.LightProbe;
   private vehicle?: Vehicle;
   private factory?: MaterialFactory;
   private wakeUntil = 0;
@@ -177,8 +173,8 @@ export class OrigamiTeslaCard extends LitElement {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'low-power' });
     this.renderer.setClearColor(0x000000, 0);
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
-    this.renderer.toneMapping = THREE.NoToneMapping;
-    this.renderer.outputColorSpace = THREE.LinearSRGBColorSpace;      // GLES2: framebuffer written as-is
+    configureOutput(this.renderer, this.profile, this.studio);
+    this.lighting = new SceneLighting(this.scene, this.renderer);
     this.resize();
     if (this.config) void this.loadVehicle();
   }
@@ -199,7 +195,8 @@ export class OrigamiTeslaCard extends LitElement {
       ++this.loadToken;
       this.clearVehicle();
       this.cameraMotion.stop();
-      void this.setupEnvironment();
+      this.lighting?.dispose();
+      this.lighting = undefined;
       this.renderer?.dispose();
       this.renderer = undefined;
       this.size = { width: 0, height: 0 };
@@ -323,55 +320,40 @@ export class OrigamiTeslaCard extends LitElement {
     else this.cameraMotion.moveTo(pose, animate, duration);
   }
 
+  private get studioSettings() { return this.profile === 'enhanced' ? this.studio : undefined; }
+
   private applyLighting() {
-    const p = this.preset;
-    if (!p) return;
-    this.scene.environmentIntensity = p.env_energy;
-    this.scene.environmentRotation.set(...(p.sky_rot_deg.map(THREE.MathUtils.degToRad) as [number, number, number]), 'YXZ');
-    if (this.probe) this.probe.intensity = p.env_energy * (p.amb_energy - 1);   // Godot: ambient = irradiance × bg_energy × ambient_energy
+    this.lighting?.apply(this.preset, this.studioSettings);
   }
-  private async setupEnvironment(env?: PackEnvironment, base = ASSETS_ROOT) {
+
+  private async setupEnvironment() {
+    try {
+      await this.lighting?.load(this.manifest?.environment, this.base, this.studioSettings);
+      this.applyLighting();
+      this.wake(0);
+    } catch (error) { console.warn('origami-tesla-card: environment', error); }
+  }
+
+  /** Used by the development calibration harness. Normal configuration selects only the profile. */
+  setRenderCalibration(settings: Readonly<StudioSettings>) {
+    const environmentChanged = settings.environment !== this.studio.environment;
+    this.studio = { ...settings };
+    if (!this.studioSettings || !this.renderer) return;
+    this.factory?.calibrate(this.studio);
+    this.applyRendererSettings();
+    this.applyLighting();
+    if (environmentChanged) void this.setupEnvironment();
+    this.wake(0);
+  }
+
+  private applyRendererSettings() {
     const renderer = this.renderer;
     if (!renderer) return;
-    const url = env?.panorama ? assetUrl(env.panorama, base) : '';
-    if (url === this.envBase) return;
-    this.envBase = url;
-    const generation = ++this.environmentGeneration;
-    if (!url) { this.replaceEnvironment(); return; }
-
-    const retry = (error: unknown): never => {
-      if (generation === this.environmentGeneration) this.envBase = undefined;
-      throw error;
-    };
-    const pano = await new THREE.TextureLoader().loadAsync(url).catch(retry);
-    await yieldToBrowser();
-    if (generation !== this.environmentGeneration) { pano.dispose(); return; }
-    pano.colorSpace = THREE.NoColorSpace; pano.mapping = THREE.EquirectangularReflectionMapping;
-    const pmrem = new THREE.PMREMGenerator(renderer);
-    const cube = new THREE.WebGLCubeRenderTarget(128);
-    let target: THREE.WebGLRenderTarget | undefined;
-    try {
-      target = pmrem.fromEquirectangular(pano);
-      const probe = await LightProbeGenerator.fromCubeRenderTarget(renderer, cube.fromEquirectangularTexture(renderer, pano));
-      if (generation === this.environmentGeneration) {
-        this.replaceEnvironment(target, probe);
-        this.applyLighting(); this.wake(0);
-      }
-    } catch (error) {
-      retry(error);
-    } finally {
-      if (target !== this.environmentTarget) target?.dispose();
-      cube.dispose(); pmrem.dispose(); pano.dispose();
-    }
-  }
-
-  private replaceEnvironment(target?: THREE.WebGLRenderTarget, probe?: THREE.LightProbe) {
-    if (this.probe) this.scene.remove(this.probe);
-    this.environmentTarget?.dispose();
-    this.environmentTarget = target;
-    this.scene.environment = target?.texture ?? null;
-    this.probe = probe;
-    if (probe) this.scene.add(probe);
+    configureOutput(renderer, this.profile, this.studio);
+    const pixelRatio = Math.min(devicePixelRatio, 2) * (this.studioSettings?.resolution ?? 1);
+    if (renderer.getPixelRatio() !== pixelRatio) renderer.setPixelRatio(pixelRatio);
+    this.factory?.textures.setAnisotropy(Math.min(this.studioSettings?.anisotropy ?? 1,
+      renderer.capabilities.getMaxAnisotropy() || 1));
   }
 
   // ---------- vehicle ----------
@@ -408,10 +390,13 @@ export class OrigamiTeslaCard extends LitElement {
       }
       this.noPack = false;
       const { manifest, modelId, base } = pack;
-      const gamma = (manifest.environment?.renderer || 'gles2_gamma') === 'gles2_gamma';
+      const profile = renderingProfile(config.rendering_profile);
+      const studio = profile === 'enhanced' ? this.studio : undefined;
+      const gamma = !studio && (manifest.environment?.renderer || 'gles2_gamma') === 'gles2_gamma';
       const { paint } = resolvePaint(manifest, config.paint);
       const textures = new TextureCache(gamma, base, () => this.wake(0));
-      factory = new MaterialFactory(textures, paint, gamma, 1.0);
+      textures.setAnisotropy(Math.min(studio?.anisotropy ?? 1, this.renderer.capabilities.getMaxAnisotropy() || 1));
+      factory = new MaterialFactory(textures, paint, gamma, studio);
       const v = await Vehicle.load({
         manifest, modelId, base, factory, performance: config.trim === 'performance', rhd: !!config.rhd,
         plate: config.plate, seats7: config.seats === 7, wheels: config.wheels, cable: config.cable,
@@ -421,12 +406,15 @@ export class OrigamiTeslaCard extends LitElement {
       this.clearVehicle();
       this.manifest = manifest; this.base = base;
       this.vehicle = v; this.factory = factory; this.scene.add(v.root);
+      this.profile = profile;
+      if (studio) this.factory.calibrate(this.studio);
+      this.applyRendererSettings();
       this.activePreset = undefined;
       this.appliedState = undefined;
       this.message = '';
       if (this._hass) this.syncState();
       this.syncPreset(false);
-      this.setupEnvironment(manifest.environment, base).catch(e => console.warn('origami-tesla-card: environment', e));
+      void this.setupEnvironment();
       this.wake(300);
     } catch (e: any) {
       if (token === this.loadToken) {

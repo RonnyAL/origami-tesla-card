@@ -196,7 +196,7 @@ export class Vehicle {
     if (!variant(opts.plate === 'us' ? 'plate_us' : 'plate_eu')) { v.setVisible(['Plate_EU'], opts.plate !== 'us'); v.setVisible(['Plate_US'], opts.plate === 'us'); }
     if (opts.seats7) variant('seats_7');
     v.prepareClimate(ov);
-    v.comfort = new CabinComfort(def, ov, v.glbRoot, v.nodes, opts.base, opts.onVisualChange);
+    v.comfort = new CabinComfort(def, ov, v.glbRoot, v.nodes, opts.base, opts.onVisualChange, opts.factory.enhanced);
     const parts = await Promise.allSettled([v.loadWheels(opts.wheels), v.loadBrakes(!!opts.performance), v.loadAnimations()]);
     const failure = parts.find(part => part.status === 'rejected');
     if (failure?.status === 'rejected') {
@@ -502,9 +502,10 @@ export class Vehicle {
     this.cable.state = state;
     const f = this.cable.flow.flow;
     // port LED colours: green flowing while charging, solid green when complete, amber pulse when stopped / no power
-    if (state === 'charging') { f.uFlowState.value = 1; f.uFlowColor.value.setRGB(0.18, 0.8, 0.44); }
-    else if (state === 'complete') { f.uFlowState.value = 3; f.uFlowColor.value.setRGB(0.18, 0.8, 0.44); }
-    else if (state === 'stopped') { f.uFlowState.value = 2; f.uFlowColor.value.setRGB(1.0, 0.69, 0.0); }
+    const space = this.factory.enhanced ? THREE.SRGBColorSpace : THREE.LinearSRGBColorSpace;
+    if (state === 'charging') { f.uFlowState.value = 1; f.uFlowColor.value.setRGB(0.18, 0.8, 0.44, space); }
+    else if (state === 'complete') { f.uFlowState.value = 3; f.uFlowColor.value.setRGB(0.18, 0.8, 0.44, space); }
+    else if (state === 'stopped') { f.uFlowState.value = 2; f.uFlowColor.value.setRGB(1.0, 0.69, 0.0, space); }
     else { f.uFlowState.value = 0; }
   }
   private async loadCable(cable: CableDef) {

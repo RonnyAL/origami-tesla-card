@@ -1,6 +1,7 @@
 import { VISUAL_CHANNELS, VISUAL_SIGNALS } from '../src/ha/visual-signals';
 // Minimal fake `hass` for developing the card without Home Assistant.
 import '../src/origami-tesla-card';
+import { setupCalibration } from './calibration';
 
 const DEVICE = 'dev-model-y';
 const ENT: Record<string, { state: string; key: string; attributes?: any }> = {
@@ -98,8 +99,9 @@ function renderToggles() {
 }
 
 const params = new URLSearchParams(location.search);
+const calibration = params.has('calibrate');
 const look: any = {};
-for (const k of ['model', 'paint', 'wheels', 'trim', 'plate', 'camera', 'seats', 'cable', 'aspect_ratio', 'height']) if (params.get(k)) look[k] = params.get(k);
+for (const k of ['model', 'paint', 'wheels', 'trim', 'plate', 'camera', 'seats', 'cable', 'aspect_ratio', 'height', 'rendering_profile']) if (params.get(k)) look[k] = params.get(k);
 if (!params.has('direct_lights')) {
   delete visualMappings.brake_lights;
   delete visualMappings.reverse_lights;
@@ -110,13 +112,24 @@ const configs: any[] = [
     entities: { ...visualMappings, headlights: 'binary_sensor.ble_headlights' }, ...look },
 ];
 if (params.has('connector_sensor')) configs[0].entities.charge_cable = 'sensor.dev_connector_type';
-if (params.get('second')) configs.push({ ...configs[0], instance_id: 'secondary', model: params.get('second'), camera: 'top_down' });
+if (calibration) {
+  configs[0].rendering_profile = 'legacy';
+  configs.push({ ...configs[0], instance_id: 'secondary', rendering_profile: 'enhanced' });
+} else if (params.get('second')) configs.push({ ...configs[0], instance_id: 'secondary', model: params.get('second'), camera: 'top_down' });
 fetch((window as any).ORIGAMI_TESLA_ASSET_BASE + 'index.json', { cache: 'no-store' }).then(r => { if (!r.ok) throw 0; }).catch(() => { document.getElementById('hint')!.style.display = 'block'; });
 for (const cfg of configs) {
   const card = document.createElement('origami-tesla-card') as any;
   card.setConfig(cfg); card.hass = hass; cards.push(card);
-  document.getElementById('cards')!.appendChild(card);
+  const group = document.getElementById('cards')!;
+  if (calibration) {
+    const section = document.createElement('section');
+    const title = document.createElement('h2');
+    title.textContent = cfg.rendering_profile === 'legacy' ? 'Legacy' : 'Enhanced';
+    section.append(title, card);
+    group.append(section);
+  } else group.append(card);
 }
+if (calibration) setupCalibration(cards[0], cards[1]);
 renderToggles();
 const input = (id: string) => document.getElementById(id) as HTMLInputElement;
 const speed = input('speed');
@@ -129,20 +142,25 @@ window.addEventListener('origami-tesla-camera-changed', event => {
     const button = document.createElement('button');
     button.textContent = preset;
     button.classList.toggle('on', preset === detail.preset);
-    button.onclick = () => window.dispatchEvent(new CustomEvent('origami-tesla-camera', {
-      cancelable: true, detail: { instanceId: 'primary', preset },
-    }));
+    button.onclick = () => {
+      for (const card of calibration ? configs : configs.slice(0, 1)) {
+        window.dispatchEvent(new CustomEvent('origami-tesla-camera', {
+          cancelable: true, detail: { instanceId: card.instance_id, preset },
+        }));
+      }
+    };
     return button;
   }));
 });
 for (const dimension of ['width', 'height']) {
   const el = input(dimension);
   el.addEventListener('change', () => {
-    const card = cards[0];
     const size = Number(el.value);
     const value = Number.isFinite(size) && size > 0 ? `${size}px` : '';
-    if (dimension === 'width') card.style.width = value;
-    else card.style.setProperty('--origami-tesla-height', value);
+    for (const card of calibration ? cards : cards.slice(0, 1)) {
+      if (dimension === 'width') card.style.width = value;
+      else card.style.setProperty('--origami-tesla-height', value);
+    }
   });
 }
 (window as any).__mock = { setState, states, cards, hass: () => hass };
